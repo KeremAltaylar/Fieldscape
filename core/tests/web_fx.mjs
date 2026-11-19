@@ -166,7 +166,7 @@ try {
   const p0 = await ph(); await sleep(300); const p1 = await ph();
   const cyc = (a, b) => { const d = Math.abs(a - b) % 1; return Math.min(d, 1 - d); };
   check("the four scopes' playheads move (300 ms apart)", p0.drawn.length === 4 && p0.drawn.every((v, i) => cyc(v, p1.drawn[i]) > 1e-4), [p0.drawn, p1.drawn]);
-  check("…and sit at the engine's phases fx[0..3]", p1.drawn.every((v, i) => cyc(v, p1.live[i]) < 0.08), p1);
+  check("…and sit at the engine's phases fx[0..3]", p1.drawn.every((v, i) => cyc(v, p1.live[i]) < 0.15), p1);   /* a frame or two behind: 0.15 of a 1/8 at 72 bpm is ~60 ms */
   await ev(`__fa.patchEdit(${R}, function (p) { p.mfx.ret = 0; }), 0`);
   /* ret 0 feeds the bus silence until its tail is under the core's silence line (1e-4, -80 dBFS), then the engine idles and
      its live values hold (Task 8: they freeze at idle) - so "falls to 0" is read at that line */
