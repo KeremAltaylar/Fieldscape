@@ -459,7 +459,70 @@ static void test_fx() {
             assert(e12 > e0 && e15 == e12 && f15 == f0);
         }
 }
+/* The sequencer-form work (docs/superpowers/specs/2026-12-01-sequencer-form-design.md), alone with: node core_test.js seq */
+static uint64_t hash_f(const std::vector<float> &o) { uint64_t h = 1469598103934665603ULL; for (float v : o) { uint32_t u; std::memcpy(&u, &v, 4); h = (h ^ u) * 1099511628211ULL; } return h; }
+/* the click metric on the left channel of an interleaved stereo render: the 50 ms after `at_s` vs the 500 ms before (as test_fx's) */
+static double click_at(const std::vector<float> &st, double at_s, double sr) {
+    const long c = (long)(at_s * sr); double a = 0, b = 0;
+    for (long n = c - (long)(0.5 * sr); n < c + (long)(0.05 * sr); n++) {
+        const double d = std::fabs((double)st[2 * n] - 2.0 * st[2 * (n - 1)] + st[2 * (n - 2)]);
+        if (n < c) a = std::fmax(a, d); else b = std::fmax(b, d);
+    }
+    return b / a;
+}
+/* `secs` of one rhythm point (kind 0 hits, 1 grains, 2 melody) on the clean route of the Melody test, added at `add_at_s`, with synthetic sources;
+   stereo interleaved; `log` (if given) collects the notes */
+static std::vector<float> point_render(const char *rhythm_json, int kind, double secs, unsigned draw_seed, double add_at_s = 0, NoteLog *log = nullptr) {
+    const double SR = 48000; const int B = 128; const double PI2 = 2 * 3.141592653589793;
+    fs_device *pc = fs_create("piece"); fs_prepare(pc, (float)SR, B);
+    unsigned seed = draw_seed; fs_piece_test_hooks(pc, fixed_draw, &seed, log ? log_note : nullptr, log);
+    const int r = fs_piece_add_route(pc, "{\"version\":17,\"key\":50,\"tempo\":90,\"prog\":[{\"r\":0,\"q\":\"m7\"}],\"voice\":{\"on\":false},\"sect\":{\"on\":false},\"v3\":{\"on\":false},\"bed\":{\"on\":false},\"zones\":{\"on\":false},\"rfx\":{\"drive\":0,\"delayWet\":0,\"revWet\":0,\"cutoff\":20000}}");
+    const int blocks = (int)(secs * SR / B), add_b = (int)(add_at_s * SR / B); int h = -1;
+    std::vector<float> o; o.reserve((size_t)blocks * B * 2);
+    for (int b = 0; b < blocks; b++) {
+        if (b == add_b) {
+            h = fs_piece_rhythm_add(pc, rhythm_json, kind);
+            if (kind == 0) {   /* four 0.3 s decaying tones, low / mid / high / rand */
+                const double hz[4] = { 220, 330, 440, 660 }; const int n = (int)(0.3 * SR);
+                for (int s = 0; s < 4; s++) { short *q = fs_alloc_i16(n); for (int i = 0; i < n; i++) q[i] = (short)(16000 * std::exp(-9.0 * i / n) * std::sin(PI2 * hz[s] * i / SR)); fs_piece_rhythm_source(pc, h, s, 1, n, q); }
+            } else {           /* 4 s of the 8c test's low-passed noise, then a 220 Hz sine half */
+                const int n = (int)(4 * SR); short *q = fs_alloc_i16(n); uint32_t sd = 5; double lp = 0;
+                for (int i = 0; i < n; i++) { sd = sd * 1664525u + 1013904223u; const double w = (((int)(sd >> 8) - 8388608) / 8388608.0); lp += 0.4 * (w - lp);
+                    q[i] = i < n / 2 ? (short)(16000 * lp) : (short)(12000 * std::sin(PI2 * 220.0 * i / SR)); }
+                fs_piece_rhythm_source(pc, h, 0, 1, n, q);
+            }
+            fs_piece_rhythm_gain(pc, h, 1);
+        }
+        fs_piece_walk(pc, r, 0.3, 0); fs_process(pc, B);
+        const float *l = fs_out(pc, 0), *rr = fs_out(pc, 1); for (int i = 0; i < B; i++) { o.push_back(l[i]); o.push_back(rr[i]); }
+    }
+    fs_destroy(pc); return o;
+}
+/* recorded on 39bcc43 (v8.0), before the sequencer work */
+static const uint64_t SEQ_KEPT_H0 = 11240737356044459172ULL, SEQ_KEPT_H1 = 5263799901606294509ULL, SEQ_KEPT_G0 = 3407626776981013783ULL,
+                              SEQ_KEPT_G1 = 17591732884566562768ULL, SEQ_KEPT_M0 = 10129148543234961240ULL, SEQ_KEPT_M1 = 13572968598944564339ULL;
+static void test_seq() {
+    {   /* seq kept: a point with no form renders byte-identical to main 39bcc43 */
+        struct K { const char *name, *json; int kind; uint64_t want; } ks[6] = {
+            { "H0", "{}", 0, SEQ_KEPT_H0 },
+            { "H1", R"({"steps":48,"div":"8n","idiom":0.6,"sentenceBars":4,"follow":0.5,"resonate":0.3,"voices":{"low":{"pulses":5,"rotate":3,"crush":0.4,"delayWet":0.3,"stretch":0.5}}})", 0, SEQ_KEPT_H1 },
+            { "G0", "{}", 1, SEQ_KEPT_G0 },
+            { "G1", R"({"grains":{"pulses":7,"count":12,"vary":0.6,"roam":0.8,"mix":0.7},"resonate":0.5,"body":2})", 1, SEQ_KEPT_G1 },
+            { "M0", "{}", 2, SEQ_KEPT_M0 },
+            { "M1", R"({"melody":{"vary":0.5,"lo":"36","gate":0.5}})", 2, SEQ_KEPT_M1 } };
+        bool ok = true;
+        for (auto &k : ks) {
+            const auto a = point_render(k.json, k.kind, 20, 11), b = point_render(k.json, k.kind, 20, 11);
+            const uint64_t h = hash_f(a);
+            std::printf("seq kept %s: hash %llu%s\n", k.name, (unsigned long long)h, h == k.want ? "" : "  (differs from the recorded constant)");
+            assert(a == b);   /* the harness is itself deterministic */
+            ok = ok && h == k.want;
+        }
+        assert(ok);
+    }
+}
 int main(int argc, char **argv) {
+    if (argc > 1 && !std::strcmp(argv[1], "seq")) { test_seq(); std::printf("core ok (seq only)\n"); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "fx")) { test_fx(); std::printf("core ok (fx only)\n"); return 0; }
     const float SR = 48000;
     const int B = 128;
