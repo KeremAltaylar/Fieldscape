@@ -318,8 +318,8 @@ void glide(Voice &cur, const Voice &t, int blend) {
     }
 }
 int develop(const MNote *in, int n, int L, uint8_t op, int8_t arg, int maxL, MNote *out, int cap, int *outL) {
-    MNote t[MOTIF_MAX * 4];
-    n = std::max(0, std::min(n, MOTIF_MAX * 2));
+    MNote t[DEVELOP_MAX * 2];   /* diminish doubles */
+    n = std::max(0, std::min(n, DEVELOP_MAX));
     int len = L;
     for (int i = 0; i < n; i++) t[i] = in[i];
     switch (op) {

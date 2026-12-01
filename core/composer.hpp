@@ -98,7 +98,9 @@ void glide(Voice &cur, const Voice &target, int blend);
 void motif_step(const Cfg &c, int chord, Phrase &out);
 /* the motif op on n notes of a phrase of L sixteenths (or steps): out holds the developed notes (clipped to the phrase, one per
    start - the later kept); returns the count; *outL the phrase's length after (augment: min(2L, maxL)). cap: out's size.
-   rotate: starts move by arg mod L, out sorted by start. No heap: the audio thread calls it */
+   rotate: starts move by arg mod L, out sorted by start; other ops keep the input's order. n: at most DEVELOP_MAX (a 64-step
+   pattern), more ignored. No heap: the audio thread calls it */
+static const int DEVELOP_MAX = 64;
 int develop(const MNote *in, int n, int L, uint8_t op, int8_t arg, int maxL, MNote *out, int cap, int *outL);
 /* the relations acting at chord `chord` with the walker inside `inside` zones: indices into c.rel, at most REL_MAX */
 int relations_in_force(const Cfg &c, int chord, const uint64_t *inside, int ninside, int *out, const uint64_t *recent = nullptr, int nrecent = 0);   /* recent: zones entered within PHRASE_BARS - a call with trigger "enter" is in force on those, the walker inside or not */

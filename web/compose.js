@@ -91,7 +91,7 @@
   }
   function shortWord(s) {
     var a = Math.round(s.arg || 0);
-    return { repeat: "rep", seq: "seq " + fmt({ fmt: "sgn" }, a), invert: "inv", retro: "retro", augment: "aug", diminish: "dim", fragment: "frag " + a, cadence: "cad. " + (s.cad || "full") }[s.op] || s.op;
+    return { repeat: "rep", seq: "seq " + fmt({ fmt: "sgn" }, a), invert: "inv", retro: "retro", augment: "aug", diminish: "dim", fragment: "frag " + a, cadence: "cad. " + (s.cad || "full"), rotate: "rot " + fmt({ fmt: "sgn" }, a) }[s.op] || s.op;
   }
   /* the letter of the form over a chord (a generated piece's), its span's index */
   function letterAt(i, n) {
@@ -475,7 +475,7 @@
     bar.appendChild(cl);
     var add = el("select", "cd-addstep"); add.id = "cd-addstep"; add.dataset.fk = "addstep"; add.setAttribute("aria-label", "Add a chain step"); add.disabled = ch.length >= 16;
     add.title = ch.length >= 16 ? "The chain holds 16 steps" : "Add a step: an operation on the motif over a chord or more";
-    add.appendChild(new Option("+ step", "")); M.OPS.forEach(function (o) { add.appendChild(new Option(o.label, o.id)); });
+    add.appendChild(new Option("+ step", "")); M.OPS.forEach(function (o) { if (o.id !== "rotate") { add.appendChild(new Option(o.label, o.id)); } });   /* rotate: the form's, not the dock's (spec Decision 10) */
     add.addEventListener("change", function () { if (add.value) { addStep(add.value, n); } }); bar.appendChild(add);
     w.appendChild(bar);
     var hint = el("p", "cd-edhint"); hint.innerHTML = "Click an empty cell to add a note, drag its end to lengthen it, <kbd>Del</kbd> removes it; arrows move in the roll, <kbd>Enter</kbd> adds or removes."; w.appendChild(hint);
@@ -847,7 +847,7 @@
         if (k === "from" && y.to < v) { y.to = v; } }); }; };
       var opd = M.OPS.filter(function (z) { return z.id === s.op; })[0] || {};
       var HERE = { src: "here" }, own = function (set, k, def) { return set ? { src: "here", reset: function () { setS(k)(def); } } : { src: "default" }; };
-      w.appendChild(row({ k: "op", label: "operation", kind: "menu", options: M.OPS }, s.op, "", setS("op"), HERE));
+      w.appendChild(row({ k: "op", label: "operation", kind: "menu", options: M.OPS.filter(function (z) { return z.id !== "rotate" || s.op === "rotate"; }) }, s.op, "", setS("op"), HERE));
       if (opd.arg) { w.appendChild(row({ k: "arg", label: s.op === "fragment" ? "notes" : "by", kind: "knob", min: opd.arg.min, max: opd.arg.max, step: 1, def: opd.arg.def, fmt: s.op === "fragment" ? null : "sgn" }, Math.round(s.arg || 0), "",
         function (v) { setS("arg")(+v); }, own(Math.round(s.arg || 0) !== opd.arg.def, "arg", opd.arg.def))); }
       var chords = []; for (var i = 0; i < nc; i++) { chords.push({ id: i, label: "chord " + (i + 1) }); }
