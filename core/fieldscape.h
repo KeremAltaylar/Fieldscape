@@ -204,7 +204,7 @@ int fs_piece_roles(fs_device *d, float *out, int max_notes);
 /* 8a: a rhythm point (handle) - its level (dB, ~0.1 s) and its recent grains: out[0] level, out[1] count, then (age s, place, length)
    per grain, places and lengths as fractions of the recording, newest first, at most max. -1 for no such point. */
 int fs_piece_point(fs_device *d, int handle, float *out, int max);
-/* seq 1: a grid point's place in its form: out4 = order index, bar in section, pass, step playing. 1 a grid point, 0 not, -1 no such handle. */
+/* seq 1: a grid point's place in its form: out4 = order index, bar in section, pass, step playing (-1: none now - between steps, in the breath, a rest section). 1 a grid point, 0 not, -1 no such handle. */
 int fs_piece_form(fs_device *d, int handle, float *out4);
 /* A route's progression for the lab's audition bench: each chord's notes (MIDI) and their frequencies
    in the given tuning (0 equal, 1 just), plus the scale of one section's mode. JSON into out; returns

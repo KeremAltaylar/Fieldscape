@@ -8,6 +8,7 @@
 #include "json.hpp"
 #include "composer.hpp"
 #include "form.hpp"
+#include <set>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -771,15 +772,32 @@ static void test_seq() {
         const int n = (int)(4 * SR); short *q = fs_alloc_i16(n); for (int i = 0; i < n; i++) q[i] = (short)(12000 * std::sin(PI2 * 220.0 * i / SR));
         fs_piece_rhythm_source(pc, h, 0, 1, n, q); fs_piece_rhythm_gain(pc, h, 1);
         const int g = fs_piece_rhythm_add(pc, "{}", 0);   /* a point with no form */
-        float o[4], gone[4]; int got[6][4], b = 0;
+        float o[4], gone[4]; int got[6][4], b = 0; std::set<int> bar1;   /* the step seen across bar 1 */
         for (int blk = 0; b < 6; blk++) {
             fs_piece_walk(pc, r, 0.3, 0); fs_process(pc, B);
+            if (blk * B / SR >= BAR && blk * B / SR < 2 * BAR && fs_piece_form(pc, h, o) == 1) bar1.insert((int)o[3]);
             if (blk * B / SR >= (b + 0.5) * BAR) { assert(fs_piece_form(pc, h, o) == 1); for (int i = 0; i < 4; i++) got[b][i] = (int)o[i]; b++; }
         }
         const int idx[6] = { 0, 0, 1, 1, 0, 0 }, bin[6] = { 0, 1, 0, 1, 0, 1 }, pas[6] = { 0, 0, 0, 0, 1, 1 };
         for (int k = 0; k < 6; k++) assert(got[k][0] == idx[k] && got[k][1] == bin[k] && got[k][2] == pas[k] && got[k][3] >= 0 && got[k][3] < 16);
         assert(fs_piece_form(pc, g, gone) == 0 && fs_piece_form(pc, 99, gone) == -1);
+        assert(bar1.count(0) && bar1.count(1) && bar1.count(2) && bar1.count(3));   /* the step moves through the 4-step line across the bar */
         fs_destroy(pc);
+        {   /* a breath of 4 steps ends each 1-bar section: the step reads -1 in it, a step number before it */
+            fs_device *q2 = fs_create("piece"); fs_prepare(q2, (float)SR, B); unsigned sd2 = 11; fs_piece_test_hooks(q2, fixed_draw, &sd2, nullptr, nullptr);
+            const int r2 = fs_piece_add_route(q2, "{\"version\":17,\"key\":50,\"tempo\":90,\"prog\":[{\"r\":0,\"q\":\"m7\"}],\"voice\":{\"on\":false},\"sect\":{\"on\":false},\"v3\":{\"on\":false},\"bed\":{\"on\":false},\"zones\":{\"on\":false},\"rfx\":{\"drive\":0,\"delayWet\":0,\"revWet\":0,\"cutoff\":20000}}");
+            const int h2 = fs_piece_rhythm_add(q2, R"({"melody":{"vary":0,"breath":4,"slices":[[2.2,0.6,220]],"len":4,"steps":[[0,0,0,0,100,0],[1,0,0,0,100,0],[2,0,0,0,100,0],[3,0,0,0,100,0]]},"form":{"on":true,"order":"A","sections":{"A":{"bars":1}}}})", 2);
+            short *q3 = fs_alloc_i16(n); for (int i = 0; i < n; i++) q3[i] = (short)(12000 * std::sin(PI2 * 220.0 * i / SR));
+            fs_piece_rhythm_source(q2, h2, 0, 1, n, q3); fs_piece_rhythm_gain(q2, h2, 1);
+            int in_step = -2, in_breath = -2;
+            for (int blk = 0; blk * B / SR < 2 * BAR; blk++) {
+                fs_piece_walk(q2, r2, 0.3, 0); fs_process(q2, B); const double t = blk * B / SR; float v[4];
+                if (t >= BAR + 6.5 * SIX && in_step == -2) { fs_piece_form(q2, h2, v); in_step = (int)v[3]; }
+                if (t >= BAR + 14.5 * SIX && in_breath == -2) { fs_piece_form(q2, h2, v); in_breath = (int)v[3]; }
+            }
+            assert(in_step >= 0 && in_breath == -1);
+            fs_destroy(q2);
+        }
         std::printf("seq melody form live: order A B x2 bars - index 0 0 1 1 0 0, bar 0 1 0 1 0 1, pass 0 0 0 0 1 1; no form -> 0, no handle -> -1\n"); }
 }
 int main(int argc, char **argv) {

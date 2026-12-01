@@ -2715,7 +2715,7 @@ struct Piece : Device {
         const long long k = ticks - 1, bar = k / 16;
         const form::Pos p = form::at(F, bar);
         const long long rel = k - 16 * p.start_bar;
-        R.fpos[0] = (float)p.idx; R.fpos[1] = (float)p.bar_in; R.fpos[2] = (float)p.pass;
+        R.fpos[0] = (float)p.idx; R.fpos[1] = (float)p.bar_in; R.fpos[2] = (float)p.pass; R.fpos[3] = -1;   /* no step until one is reached: between steps, in the breath, in a rest section */
         if (rel % stride) return;
         const long long n = rel / stride;
         int pat = F.sec[p.sec].pat;
