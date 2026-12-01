@@ -5,6 +5,7 @@
 #include "devices/fft.hpp"
 #include "samplers.hpp"
 #include "eq.hpp"
+#include "json.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -524,6 +525,62 @@ static void test_seq() {
             ok = ok && h == k.want;
         }
         assert(ok);
+    }
+    {   /* seq melody cfg (Part 1 Task 4): melody's patterns, chain, phrase rules and the form read into the config */
+        static char out[32768];
+        auto cfg = [](const std::string &js) { fs_piece_test_rhythm_cfg(js.c_str(), out, sizeof out); Json j = Json::parse(out); assert(j.kind == Json::OBJ); return j; };
+        auto stp = [](const Json &j, int p, int i, int f) { return (int)j.get("pats")->at(p)->get("st")->at(i)->at(f)->num; };
+        /* every new key reads back */
+        const Json a = cfg(R"({"melody":{"len":5,"steps":[[0,1,0,1,50,1],[2,2,1,0,25,7]],"pats":[{"len":12,"steps":[[3,0,0,0,75,3]]},{"len":64,"steps":[]}],)"
+                           R"("chain":[["seq",2],["invert",0],["rotate",-5],["fragment",3]],"cadence":"fifth","breath":2},"form":{"on":true,"order":"AB'"}})");
+        const int want0[2][6] = { { 0, 1, 0, 1, 50, 1 }, { 2, 2, 1, 0, 25, 7 } };
+        for (int i = 0; i < 2; i++) for (int f = 0; f < 6; f++) assert(stp(a, 0, i, f) == want0[i][f]);
+        assert(stp(a, 0, 2, 0) == 2 && stp(a, 0, 2, 1) == 2 && stp(a, 0, 2, 4) == 100);   /* MEL_LINE's step 2 under a short steps */
+        assert(stp(a, 0, 20, 0) == -1);                                                     /* past 16: a rest */
+        assert(a.get("pats")->at(0)->n("len", 0) == 5 && a.get("pats")->at(1)->n("len", 0) == 12 && a.get("pats")->at(2)->n("len", 0) == 64);
+        assert(stp(a, 1, 0, 0) == 3 && stp(a, 1, 0, 4) == 75 && stp(a, 1, 0, 5) == 3 && stp(a, 1, 1, 0) == -1 && stp(a, 2, 0, 0) == -1);
+        assert(a.n("npat", 0) == 3 && a.n("nchain", 0) == 4 && a.n("cadence", -1) == 2 && a.n("breath", -1) == 2 && a.n("grid", 0) == 1);
+        const int wantc[4][2] = { { 1, 2 }, { 2, 0 }, { 8, -5 }, { 6, 3 } };   /* comp::Op: seq 1, invert 2, rotate 8, fragment 6 */
+        for (int i = 0; i < 4; i++) assert(a.get("chain")->at(i)->at(0)->num == wantc[i][0] && a.get("chain")->at(i)->at(1)->num == wantc[i][1]);
+        assert(a.get("form")->n("on", 0) == 1 && a.get("form")->n("n", 0) == 2);
+        /* {"melody":{}}: today's line; B = C = A */
+        const Json d = cfg(R"({"melody":{}})");
+        assert(d.get("pats")->at(0)->n("len", 0) == 16 && d.n("npat", 0) == 1 && d.n("nchain", 0) == 1 && d.n("grid", 1) == 0 && d.n("cadence", -1) == 0 && d.n("breath", -1) == 0);
+        assert(d.get("chain")->at(0)->at(0)->num == 0 && d.get("chain")->at(0)->at(1)->num == 0);
+        for (int p = 0; p < 3; p++) for (int i = 0; i < 64; i++) {
+            assert(stp(d, p, i, 4) == 100 && stp(d, p, i, 5) == 0);
+            for (int f = 0; f < 4; f++) assert(stp(d, p, i, f) == stp(d, 0, i, f));
+        }
+        assert(stp(d, 0, 0, 0) == 0 && stp(d, 0, 0, 3) == 1 && stp(d, 0, 7, 1) == 4 && stp(d, 0, 16, 0) == -1);
+        /* junk (Review Focus 4): clamped or dropped */
+        std::string junk = R"({"melody":{"len":999,"steps":[)";
+        for (int i = 0; i < 500; i++) junk += std::string(i ? "," : "") + (i % 2 ? R"([9,99,5,1,300,40])" : R"(["a","b",null,true,"x",-3])");
+        junk += R"(],"pats":[{"len":0,"steps":"x"},{"len":"x","steps":[5]},{"len":3}],"chain":[)";
+        for (int i = 0; i < 40; i++) junk += std::string(i ? "," : "") + (i % 3 == 2 ? R"(["nope",1])" : i % 3 ? R"(["fragment",999])" : R"(["seq",99])");
+        junk += R"(],"cadence":"zz","breath":99},"form":{"order":"ZZZ","bars":"x","sections":{"A":{"bars":"x"}}}})";
+        const Json k = cfg(junk);
+        assert(k.get("pats")->at(0)->n("len", 0) == 64 && k.get("pats")->at(1)->n("len", 0) == 1 && k.get("pats")->at(2)->n("len", 0) == 16 && k.n("npat", 0) == 3);
+        const int wj[2][6] = { { -1, 0, 0, 0, 100, 0 }, { 4, 7, 1, 1, 100, 11 } };
+        for (int i = 0; i < 64; i++) for (int f = 0; f < 6; f++) assert(stp(k, 0, i, f) == wj[i % 2][f]);
+        assert(k.get("pats")->at(0)->get("st")->size() == 64 && stp(k, 2, 0, 0) == -1);
+        assert(k.n("nchain", 0) == 8 && k.n("cadence", -1) == 0 && k.n("breath", -1) == 4 && k.n("grid", 0) == 1 && k.get("form")->n("n", 0) == 1);
+        for (int i = 0; i < 8; i++) { const Json *c = k.get("chain")->at(i); assert(c->at(0)->num == 1 ? c->at(1)->num == 63 : (c->at(0)->num == 6 && c->at(1)->num == 64)); }
+        /* the patch read, maximal: 3 x 64 steps, 16 tokens, 8 chain, warm <= 1.0 ms (median of 50 after 5) */
+        std::string st = "[";
+        for (int i = 0; i < 64; i++) st += std::string(i ? "," : "") + "[" + std::to_string(i % 6 - 1) + "," + std::to_string(i % 8) + ",1,1,50," + std::to_string(i % 12) + "]";
+        st += "]";
+        std::string mx = R"({"melody":{"len":64,"steps":)" + st + R"(,"pats":[{"len":64,"steps":)" + st + R"(},{"len":64,"steps":)" + st + R"(}],"chain":[["seq",1],["repeat",0],["invert",0],["retro",0],["rotate",3],["augment",0],["diminish",0],["fragment",8]],)"
+                         R"("cadence":"auto","breath":2,"slices":[[0,0.2,220],[0.2,0.2,0],[0.4,0.2,330],[0.6,0.2,0],[0.8,0.2,440],[1,0.2,0],[1.2,0.2,0],[1.4,0.2,0]]},)"
+                         R"("form":{"on":true,"seed":7,"fill":4,"vary":0.5,"order":"ABA'CFXABA'CFXAB'CX","sections":{"A":{"bars":4,"dev":["seq",2]},"B":{"bars":4,"dev":"auto"},"C":{"bars":2,"pat":2},"F":{"bars":1},"X":{"bars":2}}}})";
+        fs_device *pc = fs_create("piece"); fs_prepare(pc, 48000, 128);
+        const int h = fs_piece_rhythm_add(pc, mx.c_str(), 2); fs_process(pc, 128);
+        std::vector<double> ms;
+        for (int rep = 0; rep < 55; rep++) { auto t0 = std::chrono::steady_clock::now(); fs_piece_rhythm_config(pc, h, mx.c_str());
+            if (rep >= 5) ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()); }
+        fs_destroy(pc);
+        std::sort(ms.begin(), ms.end());
+        std::printf("seq melody cfg: every new key reads back, defaults are today's, junk clamps; patch read maximal (%zu bytes) median %.3f ms, worst %.3f (limit 1.0)\n", mx.size(), ms[25], ms.back());
+        assert(ms[25] <= 1.0);
     }
 }
 int main(int argc, char **argv) {

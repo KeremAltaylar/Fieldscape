@@ -22,6 +22,7 @@
 #include "composer.hpp"
 #include "levels.hpp"
 #include "modfx.hpp"
+#include "form.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -331,10 +332,14 @@ struct Combo { int pulses, rotate; };
 /* 2026-10-29, the fourth device (Melody): a 16-step line of slices of the recording, each re-pitched to a degree of the chord
    under the walker. A step: its chord degree (-1 a rest; 0 root .. 4 the 9th), its slice, its octave, an accent. A slice:
    where it starts and how long it is (s), the pitch it was heard at (Hz; 0 unpitched - it moves by the chord's intervals). */
-struct MelStep { int d = -1, s = 0, o = 0; bool acc = false; };
+struct MelStep { int8_t d = -1, s = 0, o = 0; bool acc = false; uint8_t p = 100, c = 0; };   /* seq 1: p probability %, c a form::Cond */
 struct MelSlice { double at = 0, len = 0, hz = 0; };
+struct MelPat { uint8_t len = 16; MelStep st[64]; };   /* seq 1: up to 64 steps (polymeter against the bar) */
 struct MelCfg {
-    MelStep st[16]; MelSlice sl[8]; int ns = 0;
+    MelPat pat[3]; uint8_t npat = 1;                   /* A, B, C; B and C absent: copies of A */
+    struct { uint8_t op; int8_t arg; } chain[8] = { { comp::OP_REPEAT, 0 } }; uint8_t nchain = 1;   /* development on repeats */
+    uint8_t cadence = 0, breath = 0;                   /* cadence 0 off, 1 root, 2 fifth, 3 auto; breath: the last N steps of a section rest */
+    MelSlice sl[8]; int ns = 0;
     int lo = 48, hi = 72;             /* the register (MIDI): a chord tone folds into it */
     double gate = 0.8, vary = 0.25, attack = 0.02, decay = 0.2, sustain = 0.6, release = 0.4, gain = 0.85, mix = 1;   /* the envelope: fractions of the note, as a grain's */
 };
@@ -343,7 +348,9 @@ struct RhythmCfg {
     double resonate = 0; int body = 0;   /* 8c: grains rung by the chord (0 String, 1 Tube, 2 Bell) */
     double eq[5][3] = {}; double env[4] = {}; bool env_on = false;   /* Test 15: the point's EQ; each hit's note envelope */
     HitCfg v[4]; GrainCfg g; MelCfg m; Combo sentence[4][4]; bool has_sentence = false;
+    bool grid = false; form::Cfg form;   /* seq 1: grid = form.present (rhythm.form) */
 };
+static_assert(std::is_trivially_copyable<RhythmCfg>::value, "copied through the inbox");
 
 /* ------------------------------------------------------------------ random: one stream */
 struct Rng {
@@ -437,16 +444,44 @@ static void rhythm_of(const Json *j, RhythmCfg &r, Rng &rnd) {
     {   /* the page's starting line (index.html MEL_LINE): a point switched to Melody plays before its panel is ever opened */
         static const int L[16][4] = { {0,0,0,1},{-1,0,0,0},{2,2,0,0},{-1,0,0,0},{1,1,0,0},{2,2,0,0},{-1,0,0,0},{3,4,0,0},
                                       {0,0,0,1},{-1,0,0,0},{2,6,0,0},{4,5,0,0},{-1,0,0,0},{1,1,0,0},{-1,0,0,0},{2,2,0,0} };
-        for (int i = 0; i < 16; i++) M.st[i] = MelStep{ L[i][0], L[i][1], L[i][2], L[i][3] != 0 };
+        for (int i = 0; i < 16; i++) M.pat[0].st[i] = MelStep{ (int8_t)L[i][0], (int8_t)L[i][1], (int8_t)L[i][2], L[i][3] != 0 };
     }
     if (m) {
         auto cl = [](double x, double a, double b) { return x < a ? a : x > b ? b : x; };
-        const Json *st = m->get("steps");
-        for (int i = 0; i < 16 && st; i++) {
-            const Json *x = st->at(i); if (!x) break;
-            M.st[i] = MelStep{ (int)cl(x->at(0) ? x->at(0)->num : -1, -1, 4), (int)cl(x->at(1) ? x->at(1)->num : 0, 0, 7),
-                               (int)cl(x->at(2) ? x->at(2)->num : 0, -1, 1), x->at(3) && x->at(3)->num > 0 };
+        auto num = [](const Json *x, double def, double lo, double hi) {   /* a number, else def; never NaN */
+            const double v = x && x->kind == Json::NUM && std::isfinite(x->num) ? x->num : def; return v < lo ? lo : v > hi ? hi : v; };
+        auto pat_of = [&](const Json *o, MelPat &P) {   /* {len, steps}: up to 64 steps [d, s, o, acc, p, c] */
+            P.len = (uint8_t)num(o->get("len"), 16, 1, 64);
+            const Json *st = o->get("steps");
+            for (int i = 0; i < 64 && st; i++) {
+                const Json *x = st->at(i); if (!x) break;
+                P.st[i] = MelStep{ (int8_t)num(x->at(0), -1, -1, 4), (int8_t)num(x->at(1), 0, 0, 7), (int8_t)num(x->at(2), 0, -1, 1),
+                                   x->at(3) && x->at(3)->num > 0, (uint8_t)num(x->at(4), 100, 0, 100), (uint8_t)num(x->at(5), 0, 0, form::NCOND - 1) };
+            }
+        };
+        pat_of(m, M.pat[0]);
+        M.pat[1] = M.pat[2] = M.pat[0];
+        if (const Json *ps = m->get("pats")) for (int i = 0; i < 2; i++) {
+            const Json *o = ps->at(i); if (!o) break;
+            M.pat[1 + i] = MelPat(); if (o->kind == Json::OBJ) pat_of(o, M.pat[1 + i]);
+            M.npat = (uint8_t)(2 + i);
         }
+        /* chain: <= 8 [op, arg], ops by comp's names; unknown ops dropped; none -> [repeat, 0] */
+        static const char *const OPS[comp::NOP] = { "repeat", "seq", "invert", "retro", "augment", "diminish", "fragment", "cadence", "rotate" };
+        if (const Json *ch = m->get("chain")) {
+            int n = 0;
+            for (size_t i = 0; i < ch->size() && n < 8; i++) {
+                const Json *x = ch->at(i); const Json *o = x ? x->at(0) : nullptr; if (!o || o->kind != Json::STR) continue;
+                int op = -1; for (int k = 0; k < comp::NOP; k++) if (o->str == OPS[k]) op = k;
+                if (op < 0) continue;
+                const double a = op == comp::OP_FRAGMENT ? num(x->at(1), 1, 1, 64) : num(x->at(1), 0, -63, 63);
+                M.chain[n].op = (uint8_t)op; M.chain[n++].arg = (int8_t)a;
+            }
+            if (n) M.nchain = (uint8_t)n;
+        }
+        static const char *const CAD[4] = { "off", "root", "fifth", "auto" };
+        { const std::string c = m->s("cadence", "off"); for (int k = 0; k < 4; k++) if (c == CAD[k]) M.cadence = (uint8_t)k; }
+        M.breath = (uint8_t)num(m->get("breath"), 0, 0, 4);
         const Json *sl = m->get("slices");
         for (int i = 0; i < 8 && sl; i++) {
             const Json *x = sl->at(i); if (!x) break;
@@ -460,6 +495,8 @@ static void rhythm_of(const Json *j, RhythmCfg &r, Rng &rnd) {
         M.gain = cl(m->n("gain", 0.85), 0, 1); M.mix = cl(m->n("mix", 1), 0, 1);
     }
     r.m = M;
+    form::form_of(j ? j->get("form") : nullptr, r.form);
+    r.grid = r.form.present;
 }
 
 static void euclid(int k, int n, bool *out) {
@@ -2600,7 +2637,7 @@ struct Piece : Device {
     void fire_melody(Rhythm &R, double time, double step_secs, int at) {
         const MelCfg &m = R.cfg.m; const Src &b = R.gsrc;
         if (!b.data || b.frames < 64) return;
-        MelStep st = m.st[at & 15];
+        MelStep st = m.pat[0].st[at & 15];
         if (st.d < 0) return;
         const double v = m.vary;
         if (v > 0) {
@@ -2614,7 +2651,7 @@ struct Piece : Device {
         while (t > m.hi) t -= 12;
         t += 12 * st.o;
         const double dur = (double)b.frames / sr;
-        MelSlice sl = m.ns > 0 ? m.sl[std::min(st.s, m.ns - 1)] : MelSlice{ 0, dur, 0 };
+        MelSlice sl = m.ns > 0 ? m.sl[std::min((int)st.s, m.ns - 1)] : MelSlice{ 0, dur, 0 };
         if (sl.at >= dur) sl.at = 0;
         if (sl.len <= 0 || sl.at + sl.len > dur) sl.len = dur - sl.at;
         double ref;   /* the slice's own note; unpitched, the chord's root in the register (so it moves by the chord's intervals) */
@@ -3582,6 +3619,20 @@ void fs_piece_test_route_rgains(fs_device *d, int i, float *out) {
     if (i >= 0 && i < (int)p->in.routes.size()) for (int r = 0; r < comp::REL_MAX; r++) for (int q = 0; q < comp::NVOICE; q++) out[r * comp::NVOICE + q] = p->in.routes[i].rgain[r][q];
 }
 long long fs_piece_test_fx_runs(fs_device *d) { Piece *p = P(d); if (!p) return -1; std::lock_guard<std::mutex> g(p->mu); return p->m_runs; }
+void fs_piece_test_rhythm_cfg(const char *rhythm_json, char *out, int size) {
+    Json j = Json::parse(rhythm_json); RhythmCfg r; Rng rnd; rhythm_of(j.kind == Json::OBJ ? &j : nullptr, r, rnd);
+    const MelCfg &m = r.m; std::string o; char b[64];
+    std::snprintf(b, sizeof b, "{\"grid\":%d,\"npat\":%d,\"nchain\":%d,\"cadence\":%d,\"breath\":%d,\"pats\":[", r.grid, m.npat, m.nchain, m.cadence, m.breath); o += b;
+    for (int p = 0; p < 3; p++) {
+        std::snprintf(b, sizeof b, "%s{\"len\":%d,\"st\":[", p ? "," : "", m.pat[p].len); o += b;
+        for (int i = 0; i < 64; i++) { const MelStep &s = m.pat[p].st[i]; std::snprintf(b, sizeof b, "%s[%d,%d,%d,%d,%d,%d]", i ? "," : "", s.d, s.s, s.o, s.acc, s.p, s.c); o += b; }
+        o += "]}";
+    }
+    o += "],\"chain\":[";
+    for (int i = 0; i < m.nchain; i++) { std::snprintf(b, sizeof b, "%s[%d,%d]", i ? "," : "", m.chain[i].op, m.chain[i].arg); o += b; }
+    std::snprintf(b, sizeof b, "],\"form\":{\"present\":%d,\"on\":%d,\"n\":%d,\"bars\":%d}}", r.form.present, r.form.on, r.form.n, r.form.bars); o += b;
+    if (out && size > 0) std::snprintf(out, (size_t)size, "%s", o.c_str());
+}
 int fs_piece_test_kept(fs_device *d) { Piece *p = P(d); if (!p) return -1; std::lock_guard<std::mutex> g(p->mu); sweep(p); return (int)p->keep.b.size(); }
 void fs_piece_test_hooks(fs_device *d, double (*rnd)(void *), void *rnd_ctx,
                          void (*on_note)(void *, int, double, double, double, double), void *note_ctx) {

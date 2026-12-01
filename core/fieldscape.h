@@ -250,6 +250,8 @@ void fs_piece_test_gains(const char *patch_json, int free_bars, int bars, double
 void fs_piece_test_route_gains(fs_device *d, int i, float *out);
 void fs_piece_test_rgains(const char *patch_json, float *out);                /* tests: the relation gains (12 relations x 3 voices; 0: none) of a patch read fresh */
 void fs_piece_test_route_rgains(fs_device *d, int route, float *out);   /* tests: the same, of a route in the piece (memo as the read left it) */
+/* tests: a point's rhythm JSON as rhythm_of reads it - melody's patterns, chain, phrase rules, the form - printed as JSON into out */
+void fs_piece_test_rhythm_cfg(const char *rhythm_json, char *out, int size);
 
 /* The whole walk in one object (core/engine.cpp): four stretch slots + the piece + the mix, and the
    walk logic that drives them (updateBed, worldMove, zones, sections, rhythm points). Hand it the
