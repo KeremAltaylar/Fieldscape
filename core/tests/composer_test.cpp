@@ -2072,8 +2072,12 @@ static void test_form() {
     { Cfg c = form_cfg(R"({"form":{"on":true,"order":"F'F"}})"); assert(c.n == 2 && at(c, 1).prev_sec == X && c.sec[X].pat == -1); }
     /* dev ops by name, not position */
     { Cfg c = form_cfg(R"({"form":{"sections":{"A":{"dev":["cadence",1]},"B":{"dev":["rotate",-3]},"C":{"dev":["fragment",20]}}}})");
-      assert(c.sec[A].dev_op == comp::OP_CADENCE && !c.sec[A].dev_auto && c.sec[B].dev_op == comp::OP_CADENCE + 1 && c.sec[B].dev_arg == -3 && !c.sec[B].dev_auto
-             && c.sec[A].dev_op != c.sec[B].dev_op && c.sec[C].dev_op == comp::OP_FRAGMENT && c.sec[C].dev_arg == 8); }
+      assert(c.sec[A].dev_op == comp::OP_CADENCE && !c.sec[A].dev_auto && c.sec[B].dev_op == comp::OP_ROTATE && c.sec[B].dev_arg == -3 && !c.sec[B].dev_auto
+             && c.sec[A].dev_op != c.sec[B].dev_op && c.sec[C].dev_op == comp::OP_FRAGMENT && c.sec[C].dev_arg == 20); }
+    /* the arg clamp is per op: seq +-7, rotate +-63, fragment 1-64 */
+    { Cfg c = form_cfg(R"({"form":{"sections":{"A":{"dev":["seq",20]},"B":{"dev":["rotate",-100]},"C":{"dev":["fragment",99]},"X":{"dev":["fragment",-4]}}}})");
+      assert(c.sec[A].dev_arg == 7 && c.sec[B].dev_arg == -63 && c.sec[C].dev_arg == 64 && c.sec[X].dev_arg == 1); }
+    { Cfg c = form_cfg(R"({"form":{"sections":{"A":{"dev":["seq",-9]},"B":{"dev":["rotate",50]}}}})"); assert(c.sec[A].dev_arg == -7 && c.sec[B].dev_arg == 50); }
     { Cfg c = form_cfg(R"({"form":{"on":false,"order":"B C","fill":4}})");
       Pos p = at(c, 1000); assert(p.idx == 0 && p.sec == A && p.start_bar == 0 && p.bar_in == 1000 && p.pass == 0 && !p.fill && at(c, 1003).fill && !at(c, 1004).fill); }
     /* junk */
@@ -2107,8 +2111,38 @@ static void test_form() {
     std::printf("form ok: sections, order, primes, bar math, conditions, seeded draws\n");
 }
 
+/* seq 1: comp::develop - the route chain's ops on a line, tag carried (named _ops: test_develop is the bars-develop render test) */
+static void test_develop_ops() {
+    using namespace comp;
+    auto line = [](int step) { static MNote in[4]; const int d[4] = { 0, 2, 1, 4 };
+        for (int i = 0; i < 4; i++) { in[i] = MNote(); in[i].deg = (int8_t)d[i]; in[i].start = (uint8_t)(i * step); in[i].len = 1; in[i].tag = (uint8_t)(10 + i); }
+        return (const MNote *)in; };
+    MNote o[16]; int L2 = 0, n;
+    auto degs = [&](std::initializer_list<int> w) { int i = 0; for (int x : w) { if (o[i].deg != x) return false; i++; } return i == n; };
+    auto starts = [&](std::initializer_list<int> w) { int i = 0; for (int x : w) { if (o[i].start != x) return false; i++; } return i == n; };
+    auto tags = [&](std::initializer_list<int> w) { int i = 0; for (int x : w) { if (o[i].tag != x) return false; i++; } return i == n; };
+    n = develop(line(1), 4, 8, OP_REPEAT, 0, 32, o, 16, &L2); assert(n == 4 && L2 == 8 && degs({ 0, 2, 1, 4 }) && starts({ 0, 1, 2, 3 }) && tags({ 10, 11, 12, 13 }));
+    n = develop(line(1), 4, 8, OP_SEQ, 2, 32, o, 16, &L2); assert(degs({ 2, 4, 3, 6 }) && tags({ 10, 11, 12, 13 }));
+    n = develop(line(1), 4, 8, OP_INVERT, 0, 32, o, 16, &L2); assert(degs({ 0, -2, -1, -4 }));
+    n = develop(line(1), 4, 8, OP_RETRO, 0, 32, o, 16, &L2); assert(degs({ 4, 1, 2, 0 }) && starts({ 4, 5, 6, 7 }) && tags({ 13, 12, 11, 10 }));
+    n = develop(line(1), 4, 8, OP_AUGMENT, 0, 64, o, 16, &L2); assert(L2 == 16 && starts({ 0, 2, 4, 6 }) && o[0].len == 2);
+    n = develop(line(1), 4, 8, OP_AUGMENT, 0, 8, o, 16, &L2); assert(L2 == 8 && n == 4);   /* maxL caps the phrase */
+    /* diminish halves the starts and plays the line twice; one note per start, so the line spaced 2 apart gives all 8 */
+    n = develop(line(2), 4, 8, OP_DIMINISH, 0, 32, o, 16, &L2); assert(n == 8 && L2 == 8 && starts({ 0, 1, 2, 3, 4, 5, 6, 7 }) && tags({ 10, 11, 12, 13, 10, 11, 12, 13 }));
+    n = develop(line(1), 4, 8, OP_DIMINISH, 0, 32, o, 16, &L2); assert(n == 4 && starts({ 0, 1, 4, 5 }) && tags({ 11, 13, 11, 13 }));   /* as motif_step: the later kept */
+    n = develop(line(1), 4, 8, OP_FRAGMENT, 2, 32, o, 16, &L2); assert(n == 2 && degs({ 0, 2 }));
+    n = develop(line(1), 4, 8, OP_ROTATE, 3, 32, o, 16, &L2); assert(L2 == 8 && starts({ 3, 4, 5, 6 }) && tags({ 10, 11, 12, 13 }));
+    n = develop(line(1), 4, 8, OP_ROTATE, -1, 32, o, 16, &L2); assert(starts({ 0, 1, 2, 7 }) && degs({ 2, 1, 4, 0 }) && tags({ 11, 12, 13, 10 }));   /* sorted by start */
+    n = develop(line(1), 4, 8, OP_ROTATE, 63, 32, o, 16, &L2); assert(starts({ 0, 1, 2, 7 }));   /* 63 mod 8 = 7 */
+    n = develop(line(1), 4, 8, OP_SEQ, 1, 32, o, 3, &L2); assert(n == 3 && degs({ 1, 3, 2 }));   /* cap */
+    n = develop(line(1), 0, 8, OP_INVERT, 0, 32, o, 16, &L2); assert(n == 0 && L2 == 8);
+    { MNote w = MNote(); w.start = 6; w.len = 9; n = develop(&w, 1, 8, OP_REPEAT, 0, 32, o, 16, &L2); assert(n == 1 && o[0].len == 2);   /* clipped to the phrase */
+      w.start = 9; n = develop(&w, 1, 8, OP_REPEAT, 0, 32, o, 16, &L2); assert(n == 0); }
+    std::printf("C develop ops: seq, invert, retro, augment, diminish, fragment, rotate +-, cap, clip; tag carried\n");
+}
+
 int main(int argc, char **argv) {
-    if (argc > 1 && !std::strcmp(argv[1], "form")) { test_form(); return 0; }
+    if (argc > 1 && !std::strcmp(argv[1], "form")) { test_form(); test_develop_ops(); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "walk")) { test_walk(); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "tp")) { test_tintinnabuli(); test_pointillist(); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "final")) { test_empty_motif(); test_melody_gain_chain(); return 0; }
@@ -2126,6 +2160,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !std::strcmp(argv[1], "rel")) { test_relation_levels(); test_relation_read(); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "read")) { test_gain_memo(); test_gain_lengths(); test_patch_read_cost(); return 0; }
     test_form();
+    test_develop_ops();
     test_repeat_hash();
     test_ornaments();
     test_glides();

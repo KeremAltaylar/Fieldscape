@@ -49,10 +49,10 @@ struct Bass { uint32_t mask = 0; uint8_t mode = HOLD, pedal = 0, note = 38; uint
 struct Over { bool used = false; Voice v[NVOICE]; Bass bass; uint8_t blend = 0, when = INSIDE; uint64_t zone = 0; };
 static const int MOTIF_MAX = 8, CHAIN_MAX = 16;
 enum Basis { CHORD_DEG, SCALE_DEG };
-enum Op { OP_REPEAT, OP_SEQ, OP_INVERT, OP_RETRO, OP_AUGMENT, OP_DIMINISH, OP_FRAGMENT, OP_CADENCE, NOP };
+enum Op { OP_REPEAT, OP_SEQ, OP_INVERT, OP_RETRO, OP_AUGMENT, OP_DIMINISH, OP_FRAGMENT, OP_CADENCE, OP_ROTATE, NOP };   /* appended: rotate (seq 1) */
 enum Cadence { CAD_FULL, CAD_HALF, CAD_DECEPTIVE };
 enum Others { OTH_HOLD, OTH_THIN, OTH_STOP };            /* what the other voices do on a cadence's last chord */
-struct MNote { int8_t deg = 0, oct = 0; uint8_t start = 0, len = 4; uint8_t acc = 70; };   /* start/len in sixteenths */
+struct MNote { int8_t deg = 0, oct = 0; uint8_t start = 0, len = 4; uint8_t acc = 70; uint8_t tag = 0; };   /* start/len in sixteenths; tag: the caller's index, carried by develop */
 struct Motif { uint8_t basis = CHORD_DEG, bars = 1, n = 0; MNote note[MOTIF_MAX]; };
 struct ChainStep { uint8_t op = OP_REPEAT; int8_t arg = 0; uint8_t from = 0, to = 0;      /* chord steps, inclusive */
                    uint8_t cad = CAD_FULL, others = OTH_THIN; float strength = 1; };
@@ -96,6 +96,10 @@ void glide(Voice &cur, const Voice &target, int blend);
 /* the motif as developed for chord step `chord` (the chain step covering it, a later step winning; else repeat);
    `last`: chord is that step's last (a cadence's: its note is the phrase's last). Plain data, no heap: the audio thread calls it once a bar */
 void motif_step(const Cfg &c, int chord, Phrase &out);
+/* the motif op on n notes of a phrase of L sixteenths (or steps): out holds the developed notes (clipped to the phrase, one per
+   start - the later kept); returns the count; *outL the phrase's length after (augment: min(2L, maxL)). cap: out's size.
+   rotate: starts move by arg mod L, out sorted by start. No heap: the audio thread calls it */
+int develop(const MNote *in, int n, int L, uint8_t op, int8_t arg, int maxL, MNote *out, int cap, int *outL);
 /* the relations acting at chord `chord` with the walker inside `inside` zones: indices into c.rel, at most REL_MAX */
 int relations_in_force(const Cfg &c, int chord, const uint64_t *inside, int ninside, int *out, const uint64_t *recent = nullptr, int nrecent = 0);   /* recent: zones entered within PHRASE_BARS - a call with trigger "enter" is in force on those, the walker inside or not */
 }

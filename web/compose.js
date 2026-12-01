@@ -87,7 +87,7 @@
   function stepWord(s) {
     if (!s) { return "repeat"; }
     var a = Math.round(s.arg || 0), o = M.OPS.filter(function (x) { return x.id === s.op; })[0];
-    return s.op === "cadence" ? "cadence · " + (s.cad || "full") : s.op === "seq" ? "sequence " + fmt({ fmt: "sgn" }, a) : s.op === "fragment" ? "fragment " + a : o ? o.label + (s.op === "augment" && motif().bars === 2 ? " · bar 1" : "") : s.op;
+    return s.op === "cadence" ? "cadence · " + (s.cad || "full") : s.op === "seq" ? "sequence " + fmt({ fmt: "sgn" }, a) : s.op === "fragment" ? "fragment " + a : s.op === "rotate" ? "rotate " + fmt({ fmt: "sgn" }, a) : o ? o.label + (s.op === "augment" && motif().bars === 2 ? " · bar 1" : "") : s.op;
   }
   function shortWord(s) {
     var a = Math.round(s.arg || 0);
@@ -848,7 +848,7 @@
       var opd = M.OPS.filter(function (z) { return z.id === s.op; })[0] || {};
       var HERE = { src: "here" }, own = function (set, k, def) { return set ? { src: "here", reset: function () { setS(k)(def); } } : { src: "default" }; };
       w.appendChild(row({ k: "op", label: "operation", kind: "menu", options: M.OPS }, s.op, "", setS("op"), HERE));
-      if (opd.arg) { w.appendChild(row({ k: "arg", label: s.op === "seq" ? "by" : "notes", kind: "knob", min: opd.arg.min, max: opd.arg.max, step: 1, def: opd.arg.def, fmt: s.op === "seq" ? "sgn" : null }, Math.round(s.arg || 0), "",
+      if (opd.arg) { w.appendChild(row({ k: "arg", label: s.op === "fragment" ? "notes" : "by", kind: "knob", min: opd.arg.min, max: opd.arg.max, step: 1, def: opd.arg.def, fmt: s.op === "fragment" ? null : "sgn" }, Math.round(s.arg || 0), "",
         function (v) { setS("arg")(+v); }, own(Math.round(s.arg || 0) !== opd.arg.def, "arg", opd.arg.def))); }
       var chords = []; for (var i = 0; i < nc; i++) { chords.push({ id: i, label: "chord " + (i + 1) }); }
       w.appendChild(row({ k: "from", label: "from", kind: "menu", options: chords }, s.from, "", function (v) { setS("from")(+v); }, HERE));

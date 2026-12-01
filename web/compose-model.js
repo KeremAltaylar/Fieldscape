@@ -10,7 +10,8 @@
   /* composition 2: the chain's operations (core/composer.hpp Op) */
   var OPS = [{ id: "repeat", label: "repeat" }, { id: "seq", label: "sequence", arg: { min: -7, max: 7, def: 1 } }, { id: "invert", label: "invert" },
              { id: "retro", label: "retrograde" }, { id: "augment", label: "augment" }, { id: "diminish", label: "diminish" },
-             { id: "fragment", label: "fragment", arg: { min: 1, max: 8, def: 2 } }, { id: "cadence", label: "cadence" }];
+             { id: "fragment", label: "fragment", arg: { min: 1, max: 8, def: 2 } }, { id: "cadence", label: "cadence" },
+             { id: "rotate", label: "rotate", arg: { min: -63, max: 63, def: 1 } }];
   var RATES = ["16n", "8n", "8n.", "4n", "4n.", "2n", "2n.", "1n"];
   function opts(ids) { return ids.map(function (i) { return { id: i, label: i }; }); }
   var RATE_OPTS = opts(RATES);
@@ -206,6 +207,10 @@
       n = n.concat(n.map(function (x) { return Object.assign({}, x, { start: x.start + L / 2 }); }));
     }
     else if (op === "fragment") { n = n.slice(0, clamp(arg, 1, 8)); }
+    else if (op === "rotate") {   /* starts move by arg mod L, then by start (stable) */
+      var r = clamp(arg, -63, 63); n.forEach(function (x) { x.start = ((x.start + r) % L + L) % L; });
+      n = n.map(function (x, i) { return [x, i]; }).sort(function (a, b) { return a[0].start - b[0].start || a[1] - b[1]; }).map(function (p) { return p[0]; });
+    }
     n = n.filter(function (x) { return x.start < len16; }).map(function (x) { x.len = Math.min(x.len, len16 - x.start); return x; });
     n = n.filter(function (x, i) { return !n.slice(i + 1).some(function (y) { return y.start === x.start; }); });   /* one note a start: the later kept */
     var last = !!st && chord === st.to;
@@ -220,7 +225,7 @@
     if (!st) { return "A"; }
     var a = Math.round(st.arg || 0), L = "A";
     if (comp.form && n) { formSpans(comp.form.type, Math.min(n, NCHORD)).forEach(function (s) { if (st.from >= s.a && st.from < s.b) { L = s.letter.charAt(0).toUpperCase(); } }); }
-    return { seq: L + (a < 0 ? "↓" + -a : "↑" + a), invert: L + " inv", retro: L + " retro", augment: L + " aug", diminish: L + " dim", fragment: L + " frag " + a, cadence: "cad." }[st.op] || L;
+    return { seq: L + (a < 0 ? "↓" + -a : "↑" + a), invert: L + " inv", retro: L + " retro", augment: L + " aug", diminish: L + " dim", fragment: L + " frag " + a, cadence: "cad.", rotate: L + " rot " + (a < 0 ? a : "+" + a) }[st.op] || L;
   }
   function dist(a, b) { var R = 6371008.8, la = (a[1] + b[1]) / 2 * Math.PI / 180;
     var dx = (b[0] - a[0]) * Math.PI / 180 * Math.cos(la) * R, dy = (b[1] - a[1]) * Math.PI / 180 * R; return Math.sqrt(dx * dx + dy * dy); }

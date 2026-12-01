@@ -135,7 +135,7 @@ static void motif_of(const Json *m, Motif &o) {
     }
 }
 static void chain_of(const Json *a, ChainStep *o, int &n) {
-    static const char *const OPS[NOP] = { "repeat", "seq", "invert", "retro", "augment", "diminish", "fragment", "cadence" };
+    static const char *const OPS[NOP] = { "repeat", "seq", "invert", "retro", "augment", "diminish", "fragment", "cadence", "rotate" };
     static const char *const CAD[3] = { "full", "half", "deceptive" }, *const OTH[3] = { "hold", "thin", "stop" };
     n = 0;
     if (!a || a->kind != Json::ARR) return;
@@ -151,7 +151,7 @@ static void chain_of(const Json *a, ChainStep *o, int &n) {
         s.op = (uint8_t)op;
         s.from = (uint8_t)f; s.to = (uint8_t)t;
         const int arg = (int)std::lround(x->n("arg", 0));
-        s.arg = (int8_t)(op == OP_FRAGMENT ? std::max(1, std::min(8, arg)) : std::max(-7, std::min(7, arg)));
+        s.arg = (int8_t)(op == OP_FRAGMENT ? std::max(1, std::min(8, arg)) : op == OP_ROTATE ? std::max(-63, std::min(63, arg)) : std::max(-7, std::min(7, arg)));
         s.cad = (uint8_t)pick(x->s("cad", "full"), CAD, 3, CAD_FULL);
         s.others = (uint8_t)pick(x->s("others", "thin"), OTH, 3, OTH_THIN);
         s.strength = clampf(x->n("strength", 1), 0, 1);
@@ -317,39 +317,51 @@ void glide(Voice &cur, const Voice &t, int blend) {
         cur.micro[i] = std::fabs(y - x) <= 1 ? t.micro[i] : (int8_t)std::lround(x + (y - x) * a);
     }
 }
+int develop(const MNote *in, int n, int L, uint8_t op, int8_t arg, int maxL, MNote *out, int cap, int *outL) {
+    MNote t[MOTIF_MAX * 4];
+    n = std::max(0, std::min(n, MOTIF_MAX * 2));
+    int len = L;
+    for (int i = 0; i < n; i++) t[i] = in[i];
+    switch (op) {
+    case OP_SEQ: for (int i = 0; i < n; i++) t[i].deg = (int8_t)(t[i].deg + arg); break;
+    case OP_INVERT: for (int i = 0; i < n; i++) t[i].deg = (int8_t)(2 * in[0].deg - t[i].deg); break;
+    case OP_RETRO:
+        for (int i = 0; i < n; i++) { t[i] = in[n - 1 - i]; t[i].start = (uint8_t)std::max(0, L - (t[i].start + t[i].len)); }
+        break;
+    case OP_AUGMENT:
+        len = std::min(2 * L, maxL);
+        for (int i = 0; i < n; i++) { t[i].start = (uint8_t)(t[i].start * 2); t[i].len = (uint8_t)(t[i].len * 2); }
+        break;
+    case OP_DIMINISH:
+        for (int i = 0; i < n; i++) { MNote &x = t[i]; x.start = (uint8_t)(x.start / 2); x.len = (uint8_t)std::max(1, x.len / 2);
+            t[n + i] = x; t[n + i].start = (uint8_t)(x.start + L / 2); }
+        n *= 2;
+        break;
+    case OP_FRAGMENT: n = std::min(n, (int)arg); break;
+    case OP_ROTATE:
+        if (L > 0) for (int i = 0; i < n; i++) t[i].start = (uint8_t)(((t[i].start + arg) % L + L) % L);
+        for (int i = 1; i < n; i++) { MNote x = t[i]; int j = i; for (; j > 0 && t[j - 1].start > x.start; j--) t[j] = t[j - 1]; t[j] = x; }   /* by start, stable */
+        break;
+    default: break;
+    }
+    int k = 0;   /* clip to the phrase: past its end dropped, a note held to its end at most */
+    for (int i = 0; i < n; i++) if (t[i].start < len) { t[k] = t[i]; t[k].len = (uint8_t)std::min((int)t[k].len, len - t[k].start); k++; }
+    n = k;
+    k = 0;       /* one note per start - a mono voice's second note would cut the first (diminish lands two on one): the later kept */
+    for (int i = 0; i < n && k < cap; i++) { bool dup = false; for (int j = i + 1; j < n && !dup; j++) dup = t[j].start == t[i].start; if (!dup) out[k++] = t[i]; }
+    if (outL) *outL = len;
+    return k;
+}
 void motif_step(const Cfg &c, int chord, Phrase &o) {
     o = Phrase();
     const Motif &m = c.motif; const int L = m.bars * 16;
     ChainStep st; bool found = false;
     for (int i = c.nchain - 1; i >= 0 && !found; i--) if (chord >= c.chain[i].from && chord <= c.chain[i].to) { st = c.chain[i]; found = true; o.step = i; }
-    o.len16 = (uint8_t)L; o.n = m.n;
-    for (int i = 0; i < m.n; i++) o.note[i] = m.note[i];
-    switch (st.op) {
-    case OP_SEQ: for (int i = 0; i < o.n; i++) o.note[i].deg = (int8_t)(o.note[i].deg + st.arg); break;
-    case OP_INVERT: for (int i = 0; i < o.n; i++) o.note[i].deg = (int8_t)(2 * m.note[0].deg - o.note[i].deg); break;
-    case OP_RETRO:
-        for (int i = 0; i < o.n; i++) { o.note[i] = m.note[o.n - 1 - i]; o.note[i].start = (uint8_t)std::max(0, L - (o.note[i].start + o.note[i].len)); }
-        break;
-    case OP_AUGMENT:
-        o.len16 = (uint8_t)std::min(2 * L, 32);
-        for (int i = 0; i < o.n; i++) { o.note[i].start = (uint8_t)(o.note[i].start * 2); o.note[i].len = (uint8_t)(o.note[i].len * 2); }
-        break;
-    case OP_DIMINISH:
-        for (int i = 0; i < o.n; i++) { MNote &x = o.note[i]; x.start = (uint8_t)(x.start / 2); x.len = (uint8_t)std::max(1, x.len / 2);
-            o.note[o.n + i] = x; o.note[o.n + i].start = (uint8_t)(x.start + L / 2); }
-        o.n *= 2;
-        break;
-    case OP_FRAGMENT: o.n = std::min(o.n, (int)st.arg); break;
-    default: break;
-    }
+    int L2 = L;
+    o.n = develop(m.note, m.n, L, st.op, st.arg, 32, o.note, MOTIF_MAX * 2, &L2);
+    o.len16 = (uint8_t)L2;
     o.last = found && chord == st.to;
     o.cadence = st.op == OP_CADENCE; o.cad = st.cad; o.others = st.others; o.strength = st.strength;
-    int k = 0;   /* clip to the phrase: past its end dropped, a note held to its end at most */
-    for (int i = 0; i < o.n; i++) if (o.note[i].start < o.len16) { o.note[k] = o.note[i]; o.note[k].len = (uint8_t)std::min((int)o.note[k].len, o.len16 - o.note[k].start); k++; }
-    o.n = k;
-    k = 0;       /* one note per start - a mono voice's second note would cut the first (diminish lands two on one): the later kept */
-    for (int i = 0; i < o.n; i++) { bool dup = false; for (int j = i + 1; j < o.n && !dup; j++) dup = o.note[j].start == o.note[i].start; if (!dup) o.note[k++] = o.note[i]; }
-    o.n = k;
     if (o.cadence && o.last && o.n) {   /* the cadence note - the latest - held to the phrase's end and put last (its pitch: the player's) */
         int j = 0; for (int i = 1; i < o.n; i++) if (o.note[i].start >= o.note[j].start) j = i;
         std::swap(o.note[j], o.note[o.n - 1]);

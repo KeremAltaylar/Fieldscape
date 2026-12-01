@@ -359,7 +359,7 @@ const withChain = (chain, motif = M.motifDefault()) => { const c = M.defaults();
 const step = (op, extra = {}, from = 0, to = 3) => [Object.assign({ op, from, to }, extra)];
 test("tables: OPS, the melody role and the default motif", () => {
   assert.deepEqual(M.OPS.map((o) => o.id), CORE_STR.op);
-  assert.deepEqual(M.OPS.filter((o) => o.arg).map((o) => [o.id, o.arg.min, o.arg.max, o.arg.def]), [["seq", -7, 7, 1], ["fragment", 1, 8, 2]]);
+  assert.deepEqual(M.OPS.filter((o) => o.arg).map((o) => [o.id, o.arg.min, o.arg.max, o.arg.def]), [["seq", -7, 7, 1], ["fragment", 1, 8, 2], ["rotate", -63, 63, 1]]);
   assert.ok(M.ROLES.some((r) => r.id === "melody" && r.label === "melody") && M.ROLES.every((r) => CORE_STR.role.includes(r.id)));
   assert.deepEqual(M.motifDefault(), { basis: "chord", bars: 1, notes: [{ deg: 0, start: 0, len: 4 }, { deg: 2, start: 4, len: 4 }, { deg: 1, start: 8, len: 4 }, { deg: 0, oct: 1, start: 12, len: 4 }] });
 });
@@ -369,6 +369,7 @@ test("motifStep: each op on the default motif, as comp::motif_step", () => {
   assert.deepEqual(tri(at([])), [[0, 0, 4, 0], [2, 4, 4, 0], [1, 8, 4, 0], [0, 12, 4, 1]]);
   assert.deepEqual(tri(at(step("seq", { arg: 1 }))), [[1, 0, 4, 0], [3, 4, 4, 0], [2, 8, 4, 0], [1, 12, 4, 1]]);
   assert.deepEqual(tri(at(step("invert"))), [[0, 0, 4, 0], [-2, 4, 4, 0], [-1, 8, 4, 0], [0, 12, 4, 1]]);   /* around the first note's degree */
+  assert.deepEqual(tri(at(step("rotate", { arg: -4 }))), [[2, 0, 4, 0], [1, 4, 4, 0], [0, 8, 4, 1], [0, 12, 4, 0]]);   /* as comp::develop: by start */
   assert.deepEqual(tri(at(step("retro"))), [[0, 0, 4, 1], [1, 4, 4, 0], [2, 8, 4, 0], [0, 12, 4, 0]]);
   assert.deepEqual(tri(at(step("fragment", { arg: 2 }))), [[0, 0, 4, 0], [2, 4, 4, 0]]);
   const aug = at(step("augment")); assert.equal(aug.len16, 32);
