@@ -134,15 +134,15 @@ static void motif_of(const Json *m, Motif &o) {
         n.acc = clamp8(x->n("acc", 70), 0, 100);
     }
 }
+const char *const OP_NAMES[NOP] = { "repeat", "seq", "invert", "retro", "augment", "diminish", "fragment", "cadence", "rotate" };
 static void chain_of(const Json *a, ChainStep *o, int &n) {
-    static const char *const OPS[NOP] = { "repeat", "seq", "invert", "retro", "augment", "diminish", "fragment", "cadence", "rotate" };
     static const char *const CAD[3] = { "full", "half", "deceptive" }, *const OTH[3] = { "hold", "thin", "stop" };
     n = 0;
     if (!a || a->kind != Json::ARR) return;
     for (size_t i = 0; i < a->size() && n < CHAIN_MAX; i++) {
         const Json *x = a->at(i);
         if (!x || x->kind != Json::OBJ) continue;
-        const int op = pick(x->s("op", ""), OPS, NOP, NOP);
+        const int op = pick(x->s("op", ""), OP_NAMES, NOP, NOP);
         const double fd = x->n("from", 0), td = x->n("to", 0);
         const long f = std::isfinite(fd) ? std::lround(fd) : -1, t = std::isfinite(td) ? std::lround(td) : -1;   /* round, then validate */
         if (op == NOP || f < 0 || t < f || t >= NCHORD) continue;

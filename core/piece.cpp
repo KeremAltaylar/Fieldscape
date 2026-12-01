@@ -456,7 +456,7 @@ static void rhythm_of(const Json *j, RhythmCfg &r, Rng &rnd) {
             for (int i = 0; i < 64 && st; i++) {
                 const Json *x = st->at(i); if (!x) break;
                 P.st[i] = MelStep{ (int8_t)num(x->at(0), -1, -1, 4), (int8_t)num(x->at(1), 0, 0, 7), (int8_t)num(x->at(2), 0, -1, 1),
-                                   x->at(3) && x->at(3)->num > 0, (uint8_t)num(x->at(4), 100, 0, 100), (uint8_t)num(x->at(5), 0, 0, form::NCOND - 1) };
+                                   x->at(3) && x->at(3)->num > 0, (uint8_t)num(x->at(4), 100, 0, 100), (uint8_t)[&] { const double c = num(x->at(5), 0, 0, 255); return c < form::NCOND ? c : 0; }() };   /* junk condition: always */
             }
         };
         pat_of(m, M.pat[0]);
@@ -467,15 +467,13 @@ static void rhythm_of(const Json *j, RhythmCfg &r, Rng &rnd) {
             M.npat = (uint8_t)(2 + i);
         }
         /* chain: <= 8 [op, arg], ops by comp's names; unknown ops dropped; none -> [repeat, 0] */
-        static const char *const OPS[comp::NOP] = { "repeat", "seq", "invert", "retro", "augment", "diminish", "fragment", "cadence", "rotate" };
         if (const Json *ch = m->get("chain")) {
             int n = 0;
             for (size_t i = 0; i < ch->size() && n < 8; i++) {
                 const Json *x = ch->at(i); const Json *o = x ? x->at(0) : nullptr; if (!o || o->kind != Json::STR) continue;
-                int op = -1; for (int k = 0; k < comp::NOP; k++) if (o->str == OPS[k]) op = k;
+                int op = -1; for (int k = 0; k < comp::NOP; k++) if (o->str == comp::OP_NAMES[k]) op = k;
                 if (op < 0) continue;
-                const double a = op == comp::OP_FRAGMENT ? num(x->at(1), 1, 1, 64) : num(x->at(1), 0, -63, 63);
-                M.chain[n].op = (uint8_t)op; M.chain[n++].arg = (int8_t)a;
+                M.chain[n].op = (uint8_t)op; M.chain[n++].arg = comp::clamp_arg(op, x->at(1) && x->at(1)->kind == Json::NUM ? x->at(1)->num : NAN);
             }
             if (n) M.nchain = (uint8_t)n;
         }
@@ -2646,7 +2644,7 @@ struct Piece : Device {
         }
         static const int DM[5] = { 62, 65, 69, 72, 76 };   /* off every route, before any chord: D minor, as the stretch keeps */
         const int nt = H.ntones > 0 ? H.ntones : 5; const int *tones = H.ntones > 0 ? H.tones : DM;
-        int t = tones[st.d % nt] + 12 * (st.d / nt);
+        int t = tones[comp::wrap(st.d, nt)] + 12 * (st.d / nt);
         while (t < m.lo) t += 12;
         while (t > m.hi) t -= 12;
         t += 12 * st.o;

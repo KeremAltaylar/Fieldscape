@@ -71,18 +71,14 @@ inline void form_of(const Json *j, Cfg &c) {
         /* dev: "auto" or [op, arg]; ops as the route chain's (rotate joins with comp::develop); unknown -> auto */
         if (const Json *d = o->get("dev")) {
             /* by name, not position */
-            static const struct { const char *name; int op; } OPS[] = { { "repeat", comp::OP_REPEAT }, { "seq", comp::OP_SEQ },
-                { "invert", comp::OP_INVERT }, { "retro", comp::OP_RETRO }, { "augment", comp::OP_AUGMENT }, { "diminish", comp::OP_DIMINISH },
-                { "fragment", comp::OP_FRAGMENT }, { "cadence", comp::OP_CADENCE }, { "rotate", comp::OP_ROTATE } };
             int op = -1;
             if (d->kind == Json::ARR && d->at(0) && d->at(0)->kind == Json::STR)
-                for (auto &o : OPS) if (d->at(0)->str == o.name) op = o.op;
+                for (int k = 0; k < comp::NOP; k++) if (d->at(0)->str == comp::OP_NAMES[k]) op = k;
             t.dev_auto = op < 0;
             if (op >= 0) {
                 double a = d->at(1) && d->at(1)->kind == Json::NUM && std::isfinite(d->at(1)->num) ? d->at(1)->num : 0;
                 t.dev_op = (uint8_t)op;
-                const double lo = op == comp::OP_FRAGMENT ? 1 : op == comp::OP_ROTATE ? -63 : -7, hi = op == comp::OP_FRAGMENT ? 64 : op == comp::OP_ROTATE ? 63 : 7;
-                t.dev_arg = (int8_t)(a < lo ? lo : a > hi ? hi : a);   /* per op: seq +-7, rotate +-63, fragment 1-64 (others ignore it) */
+                t.dev_arg = comp::clamp_arg(op, a);   /* per op: seq +-7, rotate +-63, fragment 1-64, others 0 */
             } else { t.dev_op = comp::OP_REPEAT; t.dev_arg = 0; }
         }
     }

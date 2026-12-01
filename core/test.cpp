@@ -6,6 +6,7 @@
 #include "samplers.hpp"
 #include "eq.hpp"
 #include "json.hpp"
+#include "composer.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -560,11 +561,24 @@ static void test_seq() {
         junk += R"(],"cadence":"zz","breath":99},"form":{"order":"ZZZ","bars":"x","sections":{"A":{"bars":"x"}}}})";
         const Json k = cfg(junk);
         assert(k.get("pats")->at(0)->n("len", 0) == 64 && k.get("pats")->at(1)->n("len", 0) == 1 && k.get("pats")->at(2)->n("len", 0) == 16 && k.n("npat", 0) == 3);
-        const int wj[2][6] = { { -1, 0, 0, 0, 100, 0 }, { 4, 7, 1, 1, 100, 11 } };
+        const int wj[2][6] = { { -1, 0, 0, 0, 100, 0 }, { 4, 7, 1, 1, 100, 0 } };   /* c 40: junk, plays always */
         for (int i = 0; i < 64; i++) for (int f = 0; f < 6; f++) assert(stp(k, 0, i, f) == wj[i % 2][f]);
         assert(k.get("pats")->at(0)->get("st")->size() == 64 && stp(k, 2, 0, 0) == -1);
         assert(k.n("nchain", 0) == 8 && k.n("cadence", -1) == 0 && k.n("breath", -1) == 4 && k.n("grid", 0) == 1 && k.get("form")->n("n", 0) == 1);
-        for (int i = 0; i < 8; i++) { const Json *c = k.get("chain")->at(i); assert(c->at(0)->num == 1 ? c->at(1)->num == 63 : (c->at(0)->num == 6 && c->at(1)->num == 64)); }
+        for (int i = 0; i < 8; i++) { const Json *c = k.get("chain")->at(i); assert(c->at(0)->num == 1 ? c->at(1)->num == 7 : (c->at(0)->num == 6 && c->at(1)->num == 64)); }
+        /* conditions: 11 (last) is the top; 12 and up are junk -> 0 always */
+        { const Json c = cfg(R"({"melody":{"steps":[[0,0,0,0,100,11],[0,0,0,0,100,12],[0,0,0,0,100,255],[0,0,0,0,100,3.7]]}})");
+          assert(stp(c, 0, 0, 5) == 11 && stp(c, 0, 1, 5) == 0 && stp(c, 0, 2, 5) == 0 && stp(c, 0, 3, 5) == 3); }
+        /* B and C absent: copies of an edited A */
+        { const Json c = cfg(R"({"melody":{"len":7,"steps":[[3,5,1,1,25,9],[-1,0,0,0,100,0],[4,2,-1,0,50,1]]}})");
+          assert(c.n("npat", 0) == 1 && c.get("pats")->at(1)->n("len", 0) == 7 && c.get("pats")->at(2)->n("len", 0) == 7);
+          for (int p = 1; p < 3; p++) for (int i = 0; i < 64; i++) for (int f = 0; f < 6; f++) assert(stp(c, p, i, f) == stp(c, 0, i, f));
+          assert(stp(c, 1, 0, 0) == 3 && stp(c, 2, 2, 4) == 50); }
+        /* one arg clamp for the chain and the form's dev; a developed degree indexes a table safely */
+        assert(comp::clamp_arg(comp::OP_SEQ, 99) == 7 && comp::clamp_arg(comp::OP_SEQ, -99) == -7 && comp::clamp_arg(comp::OP_ROTATE, -200) == -63
+               && comp::clamp_arg(comp::OP_FRAGMENT, 0) == 1 && comp::clamp_arg(comp::OP_FRAGMENT, 999) == 64 && comp::clamp_arg(comp::OP_INVERT, 5) == 0
+               && comp::clamp_arg(comp::OP_SEQ, NAN) == 0 && comp::clamp_arg(comp::OP_FRAGMENT, NAN) == 1);
+        assert(comp::wrap(-200, 5) == 0 && comp::wrap(-201, 5) == 4 && comp::wrap(-1, 3) == 2 && comp::wrap(7, 5) == 2 && comp::wrap(-200, 7) >= 0 && comp::wrap(-200, 7) < 7);
         /* the patch read, maximal: 3 x 64 steps, 16 tokens, 8 chain, warm <= 1.0 ms (median of 50 after 5) */
         std::string st = "[";
         for (int i = 0; i < 64; i++) st += std::string(i ? "," : "") + "[" + std::to_string(i % 6 - 1) + "," + std::to_string(i % 8) + ",1,1,50," + std::to_string(i % 12) + "]";

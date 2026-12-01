@@ -3,6 +3,7 @@
    voice for the route, overridden per section, chord step and zone (zone > chord > section > route). Step 1: five styles,
    role on/off, voice 1's bass row. Plain data only, no heap: the route's Patch, which holds it, is copied on the audio thread. */
 #include "json.hpp"
+#include <cmath>
 #include <cstdint>
 
 namespace comp {
@@ -50,6 +51,14 @@ struct Over { bool used = false; Voice v[NVOICE]; Bass bass; uint8_t blend = 0, 
 static const int MOTIF_MAX = 8, CHAIN_MAX = 16;
 enum Basis { CHORD_DEG, SCALE_DEG };
 enum Op { OP_REPEAT, OP_SEQ, OP_INVERT, OP_RETRO, OP_AUGMENT, OP_DIMINISH, OP_FRAGMENT, OP_CADENCE, OP_ROTATE, NOP };   /* appended: rotate (seq 1) */
+extern const char *const OP_NAMES[NOP];                  /* the ops by name - the one table (composer.cpp; the page's drift test reads it) */
+/* an op's arg for the form's dev and Melody's chain: seq +-7, rotate +-63, fragment 1-64, the others 0 (junk: the low end, or 0) */
+inline int8_t clamp_arg(int op, double a) {
+    const double lo = op == OP_SEQ ? -7 : op == OP_ROTATE ? -63 : op == OP_FRAGMENT ? 1 : 0, hi = op == OP_SEQ ? 7 : op == OP_ROTATE ? 63 : op == OP_FRAGMENT ? 64 : 0;
+    if (!std::isfinite(a)) a = lo > 0 ? lo : 0;
+    return (int8_t)(a < lo ? lo : a > hi ? hi : a);
+}
+inline int wrap(int d, int n) { return ((d % n) + n) % n; }   /* a degree into a table of n: never negative (a developed degree may go below 0) */
 enum Cadence { CAD_FULL, CAD_HALF, CAD_DECEPTIVE };
 enum Others { OTH_HOLD, OTH_THIN, OTH_STOP };            /* what the other voices do on a cadence's last chord */
 struct MNote { int8_t deg = 0, oct = 0; uint8_t start = 0, len = 4; uint8_t acc = 70; uint8_t tag = 0; };   /* start/len in sixteenths; tag: the caller's index, carried by develop */
