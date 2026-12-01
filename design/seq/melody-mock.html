@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Melody form mock</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500;600&family=Newsreader:opsz,wght@6..72,300;6..72,400;6..72,500&family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* Sequencer form, Part 1: the Melody panel with the form strip, three patterns, long lines, the chain, the step's
+   probability and condition, Generate - its mock (C-13), for Kerem's approval before it is built.
+   docs/superpowers/specs/2026-12-01-sequencer-form-design.md section E. The frame is the live panel's (index.html,
+   renderMelodyPanel on main 39bcc43): the recording across the top, then This point · The line · The slices · The note.
+   Tokens: Design System/Tokens.md, as index.html mirrors them (index.html's --t-xs is 0.72rem; nothing here is smaller). */
+:root {
+  --sunk: oklch(18% 0.012 162); --ground: oklch(24% 0.014 162); --panel: oklch(28% 0.015 162); --raised: oklch(33% 0.016 162);
+  --hairline: oklch(36% 0.016 162);
+  --ink: oklch(92.5% 0.006 150); --dim: oklch(78% 0.011 150); --faint: oklch(71% 0.013 150);
+  --accent: oklch(83% 0.040 138); --lamp: oklch(88% 0.085 140);
+  --bdr: color-mix(in oklch, var(--accent) 16%, transparent);
+  --by-section: color-mix(in oklch, var(--lamp) 26%, var(--raised));
+  --font-display: "Cormorant Garamond", Georgia, serif; --font-body: "Newsreader", Georgia, serif; --font-mono: "Courier Prime", ui-monospace, monospace;
+  --t-xs: 0.72rem; --t-sm: 0.78rem; --t-base: 1.0625rem; --t-md: 1.15rem; --t-lg: clamp(1.5rem, 2.4vw, 1.9rem);
+  --track-meta: 0.18em; --track-eyebrow: 0.28em;
+  --s-1: 0.25rem; --s-2: 0.5rem; --s-3: 0.75rem; --s-4: 1rem; --s-5: 1.5rem; --s-6: 2rem; --s-8: 3rem;
+  --d-fast: 180ms; --ease: cubic-bezier(0.77, 0, 0.18, 1);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; background: var(--sunk); color: var(--ink); font-family: var(--font-body); -webkit-font-smoothing: antialiased; }
+.sheet { padding: var(--s-6); display: flex; flex-direction: column; gap: var(--s-6); align-items: flex-start; }
+.cap { max-width: 1440px; display: flex; flex-direction: column; gap: var(--s-2); }
+.cap h1 { margin: 0; font: 400 var(--t-lg)/1.1 var(--font-display); text-wrap: balance; }
+.cap p { margin: 0; font-size: var(--t-sm); color: var(--dim); max-width: 66ch; line-height: 1.55; }
+.cap b { color: var(--ink); font-weight: 500; }
+.frame { display: flex; flex-direction: column; gap: var(--s-3); }
+.frame > h3 { margin: 0; font: 400 var(--t-xs) var(--font-mono); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--dim); }
+.frame > h3 b { color: var(--ink); font-weight: 400; }
+.pair { display: flex; gap: var(--s-6); align-items: flex-start; flex-wrap: wrap; }
+.screen { position: relative; overflow: hidden; background: var(--sunk); box-shadow: 0 0 0 1px var(--hairline); display: flex; flex-direction: column; }
+.notes { max-width: 66ch; font-size: var(--t-sm); color: var(--dim); line-height: 1.6; margin: 0; padding-left: 1.2rem; }
+.notes b { color: var(--ink); font-weight: 500; }
+.notes li + li { margin-top: var(--s-2); }
+
+/* ---- the panel, as index.html draws it ---- */
+.bar { display: flex; align-items: center; gap: var(--s-3); height: 68px; flex: none; padding: 0 var(--s-4); background: var(--ground); border-bottom: 1px solid var(--bdr); }
+.bar .title { flex: 1; font: 600 1.2rem/1 var(--font-display); letter-spacing: 0.01em; }
+.bar .meter { display: flex; align-items: center; gap: var(--s-2); font: 400 var(--t-xs) var(--font-mono); letter-spacing: var(--track-meta); color: var(--dim); margin-right: var(--s-6); }
+.bar .meter i { display: block; width: 110px; height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--accent) 0 38%, var(--raised) 38%); }
+.btn { font: 400 var(--t-sm) var(--font-body); color: var(--ink); background: var(--panel); border: 1px solid var(--bdr); border-radius: 6px; padding: 0.8rem 0.8rem; }
+.btn.ghost { background: transparent; }
+.btn.off { color: var(--faint); background: var(--panel); }
+.cnote { margin: var(--s-1) var(--s-4) 0 1.5rem; font-size: var(--t-sm); color: var(--dim); line-height: 1.5; }
+.pbody { position: relative; flex: 1; min-height: 0; padding: var(--s-2) var(--s-4); display: flex; flex-direction: column; }
+h2 { display: flex; align-items: center; gap: var(--s-3); margin: var(--s-2) 0 var(--s-1); font: 400 var(--t-xs) var(--font-mono); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--faint); white-space: nowrap; }
+h2::after { content: ""; flex: 1 1 auto; height: 1px; background: color-mix(in oklch, var(--ink) 10%, transparent); }
+.pphead { display: flex; align-items: center; gap: var(--s-3); margin: var(--s-4) 0 var(--s-1); }
+.pphead h2 { flex: 1 0 auto; margin: 0; }
+.ppmeta { min-width: 0; font: 400 var(--t-xs) var(--font-mono); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.wave { position: relative; height: 56px; flex: none; background: color-mix(in oklch, var(--sunk) 60%, transparent); border: 1px solid var(--bdr); border-radius: 2px; overflow: hidden; }
+.wave svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.slice { position: absolute; top: 0; bottom: 0; border-left: 1px solid color-mix(in oklch, var(--lamp) 85%, transparent); background: color-mix(in oklch, var(--lamp) 7%, transparent); }
+.slice b { position: absolute; top: 2px; left: 4px; font: 700 var(--t-xs) var(--font-mono); color: var(--lamp); }
+.slice.play { background: color-mix(in oklch, var(--lamp) 22%, transparent); }
+
+/* ---- the form strip: one row of --s-8 between the recording and the columns; the recording gave back its height ---- */
+.strip { position: relative; display: flex; align-items: center; gap: var(--s-3); height: var(--s-8); flex: none; margin-top: var(--s-1); }
+.power { position: relative; flex: none; padding: 2px 0 2px 1.3rem; border: 0; background: transparent; font: 400 var(--t-xs) var(--font-mono); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--faint); }
+.power::before { content: ""; position: absolute; left: 0.15rem; top: 50%; width: 0.62rem; height: 0.62rem; margin-top: -0.31rem; border-radius: 50%; border: 1px solid var(--faint); }
+.power.on { color: var(--ink); }
+.power.on::before { background: var(--lamp); border-color: var(--lamp); box-shadow: 0 0 0 3px color-mix(in oklch, var(--lamp) 18%, transparent); }
+.track { position: relative; flex: 1; min-width: 0; display: flex; gap: 3px; height: 38px; }
+.chip { position: relative; flex: var(--bars) 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 4px 6px 5px; background: var(--panel); border: 1px solid var(--hairline); border-radius: 2px; text-align: left; overflow: hidden; }
+.chip .l { display: flex; align-items: baseline; gap: var(--s-2); white-space: nowrap; }
+.chip .l b { font: 700 var(--t-sm)/1 var(--font-mono); color: var(--ink); }
+.chip .l em { font: 400 var(--t-xs)/1 var(--font-mono); font-style: normal; color: var(--dim); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+.chip .bars { display: flex; gap: 2px; height: 4px; }
+.chip .bars i { flex: 1; background: var(--raised); border-radius: 1px; }
+.chip .bars i.done { background: color-mix(in oklch, var(--accent) 45%, var(--raised)); }
+.chip .bars i.now { background: linear-gradient(90deg, var(--lamp) 0 45%, color-mix(in oklch, var(--lamp) 35%, var(--raised)) 45%); }
+.chip.f { flex: 0 0 auto; min-width: 5.4rem; background: color-mix(in oklch, var(--panel) 50%, transparent); border-style: dashed; }
+.chip.x { background: transparent; border-style: dashed; }
+.chip.play { border-color: color-mix(in oklch, var(--accent) 60%, transparent); background: color-mix(in oklch, var(--accent) 14%, var(--panel)); }
+.chip.open { border-color: var(--lamp); }
+.chip:focus-visible, .chip.focus { outline: 2px solid var(--lamp); outline-offset: 1px; }
+.chip.add { flex: 0 0 1.6rem; padding: 0; display: grid; place-items: center; background: transparent; border-style: dashed; color: var(--faint); font: 400 var(--t-sm) var(--font-mono); }
+.head { position: absolute; top: 22px; bottom: 1px; width: 2px; margin-left: -1px; background: var(--lamp); border-radius: 1px; box-shadow: 0 0 6px color-mix(in oklch, var(--lamp) 50%, transparent); pointer-events: none; }
+.head.preview { background: transparent; border-left: 2px dotted var(--dim); box-shadow: none; }
+.strip .off-msg { flex: 1; min-width: 0; display: flex; align-items: center; height: 38px; padding: 0 var(--s-3); border: 1px dashed var(--hairline); border-radius: 2px; font: 400 var(--t-xs) var(--font-mono); letter-spacing: 0.04em; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctl { flex: none; display: flex; align-items: center; gap: var(--s-2); font: 400 var(--t-sm) var(--font-body); color: var(--dim); }
+.ctl .v { font: 400 var(--t-xs) var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; min-width: 2.6rem; text-align: right; }
+.ctl.dimmed { opacity: 0.45; }
+.sel { display: inline-flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: 2px var(--s-2); font: 400 var(--t-xs) var(--font-mono); color: var(--ink); background: var(--sunk); border: 1px solid var(--hairline); border-radius: 4px; white-space: nowrap; text-transform: none; letter-spacing: 0; }
+.sel::after { content: ""; width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--dim); }
+.sel.focus { outline: 2px solid var(--lamp); outline-offset: 1px; }
+.preview-tag { font: 400 var(--t-xs) var(--font-mono); color: var(--dim); letter-spacing: 0.04em; }
+
+/* segmented toggles (a toggle, never a scrollbar: C-8) */
+.seg { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); border: 1px solid var(--hairline); border-radius: 4px; overflow: hidden; }
+.seg span { text-align: center; font: 400 var(--t-xs)/1 var(--font-mono); padding: 4px 2px; color: var(--dim); border-right: 1px solid var(--hairline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.seg span:last-child { border-right: 0; }
+.seg span.on { background: color-mix(in oklch, var(--accent) 20%, var(--sunk)); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--accent) 55%, transparent); }
+.seg span.no { color: color-mix(in oklch, var(--faint) 62%, var(--sunk)); background: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in oklch, var(--hairline) 60%, transparent) 3px 4px); }
+.seg.fillseg { width: 5.6rem; }
+.seg.wrap6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.seg.wrap6 span:nth-child(6n) { border-right: 0; }
+.seg.wrap6 span:nth-child(n+7) { border-top: 1px solid var(--hairline); }
+.pop .pl > .step { justify-self: start; }
+.seg.prime { width: 1.8rem; }
+.step.no span { color: color-mix(in oklch, var(--faint) 78%, var(--panel)); }
+.pop .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); }
+.pop .two .pl { grid-template-columns: 2.6rem minmax(0, 1fr); }
+.pop .stack { display: flex; flex-direction: column; gap: var(--s-1); }
+.seg.wrap4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.seg.wrap4 span:nth-child(4n) { border-right: 0; }
+.seg.wrap4 span:nth-child(n+5) { border-top: 1px solid var(--hairline); }
+
+/* ---- the columns ---- */
+.cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 var(--s-5); align-items: start; margin-top: var(--s-2); }
+.col { position: relative; min-width: 0; }
+.col > h2:first-child { margin-top: 0; }
+.row { display: grid; grid-template-columns: 6.4rem 1fr 3.6rem; align-items: center; gap: var(--s-2); margin-bottom: var(--s-1); min-height: 22px; font: 400 var(--t-sm) var(--font-body); color: var(--dim); }
+.row > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .v { text-align: right; font: 400 var(--t-xs) var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; text-transform: none; letter-spacing: 0; white-space: nowrap; }
+.row .k { justify-self: end; }
+.row .sel { width: 100%; }
+.row .pill { text-align: center; padding: 3px; font: 400 var(--t-sm) var(--font-body); color: var(--ink); background: color-mix(in oklch, var(--accent) 20%, transparent); border: 1px solid color-mix(in oklch, var(--accent) 55%, transparent); border-radius: 999px; text-transform: none; }
+.row .eq { height: 22px; border: 1px solid var(--hairline); border-radius: 2px; display: grid; place-items: center; grid-column: 2 / 4; }
+.row .eq i { width: 60%; height: 1px; background: var(--faint); }
+.knob { width: 20px; height: 20px; display: block; }
+.knob .t { fill: none; stroke: var(--raised); stroke-width: 2.2; }
+.knob .a { fill: none; stroke: var(--dim); stroke-width: 2.2; stroke-linecap: round; }
+
+/* the line's new head: pattern tabs + length, then the pages */
+.pat { display: flex; align-items: center; gap: var(--s-2); margin: var(--s-1) 0; }
+.pat .seg { flex: 0 0 6.2rem; }
+.pat .seg span { font-weight: 700; }
+.pat .lab { font: 400 var(--t-sm) var(--font-body); color: var(--dim); margin-left: auto; }
+.step { display: inline-grid; grid-template-columns: 1.3rem 2.2rem 1.3rem; border: 1px solid var(--hairline); border-radius: 4px; overflow: hidden; }
+.step span { text-align: center; font: 400 var(--t-xs)/1 var(--font-mono); padding: 4px 0; color: var(--dim); }
+.step span.n { color: var(--ink); background: var(--sunk); border-left: 1px solid var(--hairline); border-right: 1px solid var(--hairline); font-variant-numeric: tabular-nums; }
+.pages { margin: 0 0 var(--s-1); }
+
+.melgrid { display: grid; grid-template-columns: 2.4rem repeat(16, minmax(0, 1fr)); gap: 2px; margin: var(--s-1) 0; }
+.melgrid .mk { font: 400 var(--t-xs) var(--font-mono); color: var(--faint); align-self: center; white-space: nowrap; }
+.melgrid .mc { position: relative; height: 14px; border-radius: 1px; background: color-mix(in oklch, var(--ink) 10%, transparent); }
+.melgrid .mc.beat { background: color-mix(in oklch, var(--ink) 18%, transparent); }
+.melgrid .mc.on { background: var(--accent); }
+.melgrid .mc.half { background: repeating-linear-gradient(135deg, var(--accent) 0 2px, color-mix(in oklch, var(--accent) 30%, var(--sunk)) 2px 4px); }
+.melgrid .mc.acc { box-shadow: inset 0 0 0 1px var(--lamp); }
+.melgrid .mc.cond::after { content: ""; position: absolute; right: 1px; top: 1px; width: 4px; height: 4px; border-radius: 50%; background: var(--sunk); }
+.melgrid .mc.now { background: var(--lamp); }
+.melgrid .mc.col-now:not(.on) { background: color-mix(in oklch, var(--lamp) 28%, transparent); }
+.melgrid .mc.past { opacity: 0.28; }
+.melgrid .mc.open { outline: 2px solid var(--lamp); outline-offset: 1px; }
+.melgrid .ms { font: 700 var(--t-xs)/14px var(--font-mono); text-align: center; color: var(--sunk); background: var(--dim); border-radius: 2px; }
+.melgrid .ms.off { background: transparent; color: var(--faint); font-weight: 400; }
+.melgrid .ms.past, .melgrid .mo.past { opacity: 0.28; }
+.melgrid .mo { font: 400 var(--t-xs)/1 var(--font-mono); text-align: center; color: var(--faint); min-height: 0.8rem; white-space: nowrap; }
+
+/* the chain: loop k of the pattern plays chain[k mod n] */
+.chain { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; margin: var(--s-2) 0 var(--s-1); }
+.chain .lab { font: 400 var(--t-sm) var(--font-body); color: var(--dim); margin-right: var(--s-1); }
+.cc { display: inline-flex; align-items: center; gap: 4px; padding: 3px 5px; font: 400 var(--t-xs)/1 var(--font-mono); color: var(--dim); background: var(--panel); border: 1px solid var(--hairline); border-radius: 2px; white-space: nowrap; }
+.cc sup { font-size: var(--t-xs); line-height: 1; vertical-align: 0; color: var(--faint); }
+.cc.now sup { color: var(--dim); }
+.cc.now { color: var(--ink); border-color: color-mix(in oklch, var(--accent) 60%, transparent); background: color-mix(in oklch, var(--accent) 14%, var(--panel)); }
+.cc.add { color: var(--faint); background: transparent; border-style: dashed; }
+
+/* Generate: one bar, next to the line it writes (C-11) */
+.gen { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--s-1); margin-top: var(--s-2); }
+.gen .seed { display: flex; align-items: center; gap: var(--s-2); padding: 3px var(--s-2); font: 400 var(--t-sm) var(--font-body); color: var(--dim); background: var(--sunk); border: 1px solid var(--hairline); border-radius: 2px; min-width: 0; }
+.gen .seed b { font: 400 var(--t-xs) var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+.gen .seed.focus { outline: 2px solid var(--lamp); outline-offset: 1px; }
+.gen .seed .caret { display: inline-block; width: 1px; height: 0.9em; background: var(--ink); vertical-align: -0.1em; margin-left: 1px; }
+.gb { padding: 3px var(--s-3); font: 400 var(--t-sm) var(--font-body); color: var(--ink); background: var(--panel); border: 1px solid var(--bdr); border-radius: 2px; white-space: nowrap; }
+.gb.hover { color: var(--ink); background: var(--raised); }
+.kept { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; margin-top: var(--s-1); }
+.kept .lab { font: 400 var(--t-sm) var(--font-body); color: var(--dim); margin-right: var(--s-1); }
+.kept .cc { font-variant-numeric: tabular-nums; }
+.kept .cc.on { color: var(--ink); background: color-mix(in oklch, var(--accent) 20%, var(--sunk)); border-color: color-mix(in oklch, var(--accent) 55%, transparent); }
+.kept .none { font-size: var(--t-sm); color: var(--faint); }
+
+/* popovers: the step's, and a section's */
+.pop { position: absolute; z-index: 5; padding: var(--s-3); background: var(--panel); border: 1px solid var(--hairline); border-radius: 6px; box-shadow: 0 10px 30px oklch(10% 0.01 162 / 0.6); display: flex; flex-direction: column; gap: var(--s-2); }
+.pop h4 { margin: 0; font: 400 var(--t-xs) var(--font-mono); letter-spacing: var(--track-meta); text-transform: uppercase; color: var(--dim); }
+.pop h4 b { color: var(--ink); font-weight: 400; }
+.pop .pl { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr); align-items: center; gap: var(--s-2); font: 400 var(--t-sm) var(--font-body); color: var(--dim); }
+.pop .pl > span:first-child { white-space: nowrap; }
+.pop .say { margin: 0; font-size: var(--t-sm); line-height: 1.4; color: var(--dim); }
+.pop .say b { color: var(--ink); font-weight: 400; }
+.pop .rest { padding: 4px; text-align: center; font: 400 var(--t-sm) var(--font-body); color: var(--ink); border: 1px solid var(--bdr); border-radius: 2px; }
+.pop .duo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-1); }
+.pop::before { content: ""; position: absolute; top: -6px; left: var(--tip, 50%); width: 10px; height: 10px; margin-left: -5px; background: var(--panel); border-left: 1px solid var(--hairline); border-top: 1px solid var(--hairline); transform: rotate(45deg); }
+.pop.up::before { top: auto; bottom: -6px; transform: rotate(225deg); }
+
+/* the slices and the note, as today */
+.melsl { display: grid; grid-template-columns: 1.4rem 1fr auto; gap: var(--s-2); align-items: center; min-height: 1.45rem; font-size: var(--t-sm); }
+.melsl b { font: 700 var(--t-xs) var(--font-mono); color: var(--sunk); background: var(--dim); border-radius: 2px; text-align: center; }
+.melsl span { color: var(--dim); font-variant-numeric: tabular-nums; }
+.melsl em { font: 400 var(--t-xs) var(--font-mono); font-style: normal; color: var(--ink); text-align: right; }
+.melsl em.un { color: var(--faint); }
+.env { display: block; width: 100%; height: 88px; margin-top: var(--s-1); background: color-mix(in oklch, var(--sunk) 55%, transparent); border-radius: 2px; }
+.hint { margin: var(--s-2) 0 0; font-size: var(--t-sm); line-height: 1.5; color: var(--faint); }
+.empty h3 { margin: 0 0 var(--s-2); font: 400 var(--t-md)/1.2 var(--font-display); color: var(--ink); }
+.empty p { margin: 0; font-size: var(--t-sm); line-height: 1.5; color: var(--dim); max-width: 66ch; }
+.toast { position: absolute; left: 50%; bottom: var(--s-5); transform: translateX(-50%); padding: var(--s-2) var(--s-4); font-size: var(--t-sm); color: var(--ink); background: var(--raised); border: 1px solid var(--bdr); border-radius: 2px; white-space: nowrap; }
+.toast kbd { font: 400 var(--t-xs) var(--font-mono); color: var(--dim); border: 1px solid var(--bdr); border-radius: 2px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<div class="sheet" id="sheet">
+  <div class="cap">
+    <h1>Melody, with a form</h1>
+    <p>A point now plays <b>sections in an order</b> (<b>A A B A′ F C</b>), each some bars long, on the route's bar clock.
+      A pattern can be <b>1–64 steps</b>; <b>A, B and C</b> are three patterns the sections play; each loop of a pattern can be
+      <b>developed</b> by the chain (repeat, sequence, invert…); a step can play <b>half the time</b> or <b>only on some loops</b>;
+      and <b>Generate</b> writes all three from a seed you can keep. Every frame is drawn at 1440×900 and 1024×700, in the live panel's frame and tokens.</p>
+  </div>
+</div>
+<script>
+/* ---- data: one point, its recording cut into 8 slices; pattern A of 24 steps ---- */
+var DEGN = ["root", "3", "5", "7", "9"];
+/* [degree (-1 rest), slice, octave, accent, p, c] */
+var A24 = [[0,0,0,1],[-1],[2,2,0,0],[1,1,0,0],[2,4,0,1],[-1],[3,5,0,0],[2,2,0,0],[0,0,0,1],[-1],[1,1,0,0,50],[2,2,0,0],[4,4,1,1],[-1],[3,5,0,0,100,7],[2,2,0,0],
+  [1,1,0,1],[-1],[2,4,0,0],[-1],[2,2,0,1,50,1],[1,6,0,0],[-1],[0,0,0,0]];
+function knob(a) { /* a: 0..1 */
+  var r = 7.5, cx = 10, cy = 10, s = 135, e = s + 270 * a;
+  var p = function (d) { var t = d * Math.PI / 180; return (cx + r * Math.cos(t)).toFixed(2) + "," + (cy + r * Math.sin(t)).toFixed(2); };
+  var arc = function (d0, d1, cls) { return '<path class="' + cls + '" d="M' + p(d0) + ' A' + r + ',' + r + ' 0 ' + (d1 - d0 > 180 ? 1 : 0) + ' 1 ' + p(d1) + '"/>'; };
+  return '<svg class="knob k" viewBox="0 0 20 20" aria-hidden="true">' + arc(135, 405, "t") + (a > 0.01 ? arc(135, e, "a") : "") +
+    '<line x1="10" y1="10" x2="' + p(e).split(",")[0] + '" y2="' + p(e).split(",")[1] + '" stroke="var(--ink)" stroke-width="1.6" stroke-linecap="round"/></svg>';
+}
+function row(label, ctl, v) { return '<div class="row"><span>' + label + '</span>' + ctl + (v === undefined ? "" : '<span class="v">' + v + '</span>') + '</div>'; }
+function krow(label, a, v) { return row(label, knob(a), v); }
+function seg(items, on, cls, dis) {
+  return '<div class="seg ' + (cls || "") + '" style="--n:' + items.length + '">' + items.map(function (t, i) {
+    return '<span class="' + (i === on ? "on" : "") + (dis && dis(i) ? " no" : "") + '">' + t + '</span>'; }).join("") + '</div>';
+}
+function wave(h) {
+  var w = 1400, on = [0, 0.12, 0.25, 0.37, 0.5, 0.62, 0.75, 0.87], pts = [], d, x;
+  for (x = 0; x < w; x++) { var t = x / w, a = 0; on.forEach(function (o) { if (t >= o) { a = Math.max(a, Math.exp(-(t - o) * 30)); } }); pts.push(a * (0.72 + 0.28 * Math.abs(Math.sin(x * 1.3)))); }
+  d = "M0," + h / 2; pts.forEach(function (a, x) { d += " L" + x + "," + (h / 2 - a * h * 0.4).toFixed(1); });
+  for (x = w - 1; x >= 0; x--) { d += " L" + x + "," + (h / 2 + pts[x] * h * 0.4).toFixed(1); }
+  return '<svg viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none"><path d="' + d + 'Z" fill="oklch(62% 0.03 140 / 0.75)"/></svg>' +
+    on.map(function (o, i) { return '<div class="slice' + (i === 2 ? " play" : "") + '" style="left:' + (o * 100) + '%;width:' + ((on[i + 1] || 1) - o) * 100 + '%"><b>' + (i + 1) + '</b></div>'; }).join("");
+}
+
+/* ---- the form strip ---- */
+var ORDER = [["A", 4], ["A", 4], ["B", 4], ["A′", 4], ["F", 1], ["C", 4]];
+function strip(o) {
+  var html = '<div class="strip">';
+  html += '<span class="power' + (o.formOff ? "" : " on") + '" title="Form: sections play in order (off: one section, endless)">Form</span>';
+  if (o.formOff) {
+    html += '<div class="off-msg">Form off — one section, endless · pattern A loops with its chain</div>';
+  } else {
+    var bar = 5, total = 0, at = 0;
+    ORDER.forEach(function (c) { total += c[1]; });
+    html += '<div class="track" role="listbox" aria-label="The form: ' + total + ' bars">';
+    ORDER.forEach(function (c, i) {
+      var start = at, isF = c[0] === "F", play = bar >= start && bar < start + c[1];
+      var ticks = ""; for (var b = 0; b < c[1]; b++) { var g = start + b; ticks += '<i class="' + (g < bar ? "done" : g === bar ? "now" : "") + '"></i>'; }
+      var meta = isF ? "↺ before" : String(c[1]);
+      html += '<button class="chip' + (isF ? " f" : "") + (play ? " play" : "") + (o.openSec === i ? " open" : "") + (o.focusChip === i ? " focus" : "") +
+        '" style="--bars:' + c[1] + '" title="' + (isF ? "Fill: one bar, plays the section before it" : c[0] + ": " + c[1] + " bars") + '">' +
+        '<span class="l"><b>' + c[0] + '</b><em>' + meta + '</em></span><span class="bars">' + ticks + '</span></button>';
+      at += c[1];
+    });
+    html += '<button class="chip add" title="Add a section at the end">+</button>';
+    html += '<span class="head' + (o.preview ? " preview" : "") + '" data-head="' + ((bar + 0.45) / total) + '"></span>';
+    html += '</div>';
+  }
+  if (o.preview) { html += '<span class="ctl preview-tag" title="Sound is off: the strip runs on a preview clock at the route’s tempo">preview — press Sound</span>'; }
+  html += '<span class="ctl"><span class="sel" title="Load an arrangement">presets</span></span>';
+  html += '<span class="ctl" title="The last bar of every 8 is a fill">fill ' + seg(["off", "4", "8"], 2, "fillseg") + '</span>';
+  html += '<span class="ctl" title="How far a prime (A′) moves from its section">vary ' + knob(0.5) + '<span class="v">50 %</span></span>';
+  return html + '</div>';
+}
+/* the playhead is placed once the chips are laid out: its x is the playing bar's place in the chips, not in the track */
+function placeHeads(root) {
+  [].forEach.call(root.querySelectorAll(".head"), function (h) {
+    var tr = h.parentNode, chips = [].slice.call(tr.querySelectorAll(".chip:not(.add)")), bar = 5, at = 0, x = 0;
+    chips.forEach(function (c, i) { var n = ORDER[i][1]; if (bar >= at && bar < at + n) { var r = c.getBoundingClientRect(), t = tr.getBoundingClientRect(); x = r.left - t.left + 6 + (r.width - 12) * (bar - at + 0.45) / n; } at += n; });
+    h.style.left = x + "px";
+  });
+}
+
+/* ---- the line ---- */
+function line(o) {
+  var len = o.len || 24, page = o.page || 0, tab = o.tab || 0, html = '<h2>The line</h2>';
+  html += row("melody", '<span class="pill" style="grid-column:2/4">on</span>');
+  html += row("step length", '<span class="sel">1/16</span>', "0.21 s");
+  html += '<div class="pat">' + seg(["A", "B", "C"], tab) + '<span class="lab">steps</span><span class="step"><span>−</span><span class="n">' + len + '</span><span>+</span></span></div>';
+  html += '<div class="pages">' + seg(["1–16", "17–32", "33–48", "49–64"], page, "", function (i) { return i * 16 >= len; }) + '</div>';
+  html += '<div class="melwrap" style="position:relative"><div class="melgrid">';
+  var steps = o.steps || A24, now = o.now === undefined ? 4 : o.now;
+  var st = function (i) { return steps[i] || [-1]; };
+  for (var d = 4; d >= 0; d--) {
+    html += '<span class="mk">' + DEGN[d] + '</span>';
+    for (var k = 0; k < 16; k++) {
+      var i = page * 16 + k, s = st(i), on = s[0] === d, past = i >= len;
+      var cls = "mc" + (k % 4 === 0 ? " beat" : "") + (on ? ((s[4] || 100) < 100 ? " half" : " on") : "") + (on && s[3] ? " acc" : "") +
+        (on && s[5] ? " cond" : "") + (on && i === now ? " now" : "") + (!on && i === now ? " col-now" : "") + (past ? " past" : "") + (on && o.openStep === i ? " open" : "");
+      html += '<span class="' + cls + '"' + (on && o.openStep === i ? ' id="openstep"' : "") + '></span>';
+    }
+  }
+  html += '<span class="mk">slice</span>';
+  for (k = 0; k < 16; k++) { i = page * 16 + k; s = st(i); html += '<span class="ms' + (s[0] < 0 ? " off" : "") + (i >= len ? " past" : "") + '">' + (i >= len ? "" : s[0] < 0 ? "·" : s[1] + 1) + '</span>'; }
+  html += '<span class="mk">oct</span>';
+  for (k = 0; k < 16; k++) { i = page * 16 + k; s = st(i); html += '<span class="mo' + (i >= len ? " past" : "") + '">' + (s[0] < 0 || !s[2] ? "" : s[2] > 0 ? "+1" : "−1") + '</span>'; }
+  html += '</div>' + (o.stepPop ? stepPop(o) : "") + '</div>';
+  html += '<div class="chain" title="Loop k of the pattern plays op k: repeat, then up a step, then as written, then upside down"><span class="lab">chain</span>' +
+    [["repeat", 1], ["seq +1", 2], ["repeat", 3], ["invert", 4]].map(function (c, i) { return '<span class="cc' + (i === (o.loop || 1) ? " now" : "") + '"><sup>' + c[1] + '</sup>' + c[0] + '</span>'; }).join("") +
+    '<span class="cc add" title="Add an op: repeat · sequence ±N · invert · retrograde · rotate ±N · augment · diminish · fragment N">+</span></div>';
+  html += row("cadence", '<span class="sel" style="grid-column:2/4" title="auto: the root before an A and at the form’s end, the 5th elsewhere">auto</span>');
+  html += krow("breath", 0, "0 steps");
+  html += '<div class="gen"><span class="seed' + (o.seedFocus ? " focus" : "") + '" title="Type a seed, or press Generate for a new one">seed <b>' + (o.seed || "48213") + (o.seedFocus ? '<i class="caret"></i>' : "") + '</b></span>' +
+    '<span class="gb' + (o.genHover ? " hover" : "") + '" title="Write A, B and C, the chain and the cadence from a new seed · Ctrl+Z undoes">Generate</span><span class="gb" title="Keep this seed">Keep</span></div>';
+  html += '<div class="kept"><span class="lab">kept</span>' + (o.kept === 0 ? '<span class="none">none yet</span>' :
+    ["48213", "9120", "771"].map(function (k, i) { return '<span class="cc' + (o.keptOn === i ? " on" : "") + '" title="Recall this phrase">' + k + '</span>'; }).join("")) + '</div>';
+  return html;
+}
+function stepPop(o) {
+  return '<div class="pop" id="steppop" style="width:25rem">' +
+    '<h4>Step 21 · <b>the 5th</b></h4>' +
+    '<div class="two"><div class="pl"><span>slice</span>' + seg(["1", "2", "3", "4", "5", "6", "7", "8"], 2, "wrap4") + '</div>' +
+    '<div class="stack"><div class="pl"><span>octave</span>' + seg(["−1", "0", "+1"], 1) + '</div>' +
+    '<div class="pl"><span>accent</span>' + seg(["off", "on"], 1) + '</div></div></div>' +
+    '<div class="pl"><span>plays</span>' + seg(["25 %", "50 %", "75 %", "100 %"], 1) + '</div>' +
+    '<div class="pl"><span>on loops</span>' + seg(["always", "1:2", "2:2", "1:4", "2:4", "3:4", "4:4", "fill", "no fill", "first", "not 1st", "last"], 1, "wrap4") + '</div>' +
+    '<p class="say">Plays <b>half the time</b>, and only on the <b>1st of every 2</b> loops.</p>' +
+    '<span class="rest">Make it a rest</span></div>';
+}
+function secPop() {
+  return '<div class="pop" id="secpop" style="width:17rem">' +
+    '<h4>Section <b>B</b> · bar 9–12</h4>' +
+    '<div class="pl"><span>here plays</span><div class="duo">' + seg(["A", "B", "C", "F", "X"], 1) + seg(["′"], -1, "prime") + '</div></div>' +
+    '<div class="pl"><span>bars</span><span class="step"><span>−</span><span class="n">4</span><span>+</span></span></div>' +
+    '<div class="pl"><span>pattern</span>' + seg(["rest", "A", "B", "C"], 2) + '</div>' +
+    '<div class="pl"><span>B′ moves</span><div class="duo"><span class="sel">auto</span><span class="step no"><span>−</span><span class="n">·</span><span>+</span></span></div></div>' +
+    '<p class="say">Every B plays these. A <b>B′</b> is B moved by this: <b>auto</b> picks sequence, invert, retrograde or rotate from the seed.</p>' +
+    '<span class="rest">Remove from the form</span></div>';
+}
+
+/* ---- the other columns, as today ---- */
+function pointCol() { return '<h2>This point</h2>' + krow("carries", 0.35, "140 m") + krow("level", 0.8, "0.90") + krow("zone", 0.2, "25 m") + row("eq", '<span class="eq"><i></i></span>'); }
+var SL = [["0.00 s", "A3 · 221 Hz"], ["0.24 s", "C4 · 261 Hz"], ["0.50 s", "E4 · 329 Hz"], ["0.74 s", ""], ["1.00 s", "A3 · 221 Hz"], ["1.24 s", "D4 · 294 Hz"], ["1.50 s", "G3 · 196 Hz"], ["1.74 s", ""]];
+function slicesCol(o) {
+  var html = '<h2>The slices</h2>' + krow("slices", 1, "8") + krow("sensitivity", 0.5, "50 %");
+  if (o.finding) { return html + '<p class="hint">Finding its onsets… its slices appear here, each with the pitch it was heard at.</p>'; }
+  SL.forEach(function (s, i) { html += '<div class="melsl"><b>' + (i + 1) + '</b><span>' + s[0] + '</span>' + (s[1] ? '<em>' + s[1] + '</em>' : '<em class="un">unpitched</em>') + '</div>'; });
+  return html;
+}
+function noteCol() {
+  return '<h2>The note</h2>' + row("register", '<span class="sel" style="grid-column:2/4">C3 – C5</span>') + krow("note length", 0.8, "80 %") + krow("vary", 0.25, "25 %") +
+    krow("level", 0.85, "0.85") + krow("original · melody", 1, "0 · 100") + krow("resonate", 0, "0 %") + row("body", '<span class="sel" style="grid-column:2/4">String</span>') +
+    '<div class="row" style="margin-top:var(--s-1);grid-template-columns:1fr auto"><span>envelope</span><span class="v">2 % · 20 % · 60 % · 40 %</span></div>' +
+    '<svg class="env" viewBox="0 0 300 88" preserveAspectRatio="none"><line x1="0" y1="82" x2="300" y2="82" stroke="var(--faint)" stroke-dasharray="2 3"/>' +
+    '<polyline points="6,82 12,8 120,34 210,34 294,82" fill="none" stroke="var(--accent)" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>';
+}
+
+/* ---- a whole panel ---- */
+function panel(o) {
+  var html = '<div class="bar"><span class="title">Sound · Melody · Point 1</span><span class="meter">LEVEL <i' + (o.preview ? ' style="background:var(--raised)"' : "") + '></i></span>' +
+    '<span class="btn off">Compose</span><span class="btn ghost">Reset to default</span><span class="btn">Close</span></div>' +
+    '<p class="cnote">Compose works on a route — select a route, then open Compose from its patch.</p><div class="pbody">';
+  if (o.noRec) {
+    html += strip(o) + '<div class="cols"><div class="col">' + pointCol() + '</div><div class="col empty" style="grid-column:span 3"><h3>No recording attached yet.</h3><p>This point is set to Melody. ' +
+      'Attach one recording on its card, and its slices appear here: a line of up to 64 steps plays them on the chords of the route, in tempo, in the form above. ' +
+      'The same file works as a Stretch or Grains if you change your mind.</p></div></div>';
+    return html + '</div>';
+  }
+  html += '<div class="pphead"><h2>The recording</h2><span class="ppmeta">' + (o.finding ? "finding its onsets…" : "2s · 8 slices at its onsets · lit is the slice playing") + '</span></div>';
+  html += '<div class="wave">' + (o.finding ? "" : wave(56)) + '</div>';
+  html += strip(o);
+  html += '<div class="cols"><div class="col">' + pointCol() + '</div><div class="col" id="linecol">' + line(o) + '</div><div class="col">' + slicesCol(o) + '</div><div class="col">' + noteCol() + '</div></div>';
+  if (o.secPop) { html += secPop(); }
+  if (o.toast) { html += '<div class="toast">A new phrase · seed 48213 · <kbd>Ctrl</kbd> <kbd>Z</kbd> undoes it</div>'; }
+  return html + '</div>';
+}
+
+/* ---- the frames ---- */
+var FRAMES = [
+  ["1", "The form strip", "Form on, A A B A′ F C, bar 6 playing (the second A, its 2nd bar), the presets, fill and vary. The recording gave back the strip's 48 px.", {}],
+  ["2", "The line: pattern B, 24 steps, page 17–32", "Tabs A B C; the length stepper; pages past 24 steps disabled; steps 25–32 dimmed. Under the grid: the chain (loop 2 playing seq +1), cadence, breath.", { tab: 1, page: 1, now: 20, loop: 1 }],
+  ["3", "A step opened", "Its slice, octave and accent as today, and now how often it plays (50 %) and on which loops (1:2). Hatched = plays sometimes; the dark dot = a condition.", { page: 1, openStep: 20, stepPop: true, now: 18 }],
+  ["4", "A section opened", "Click a chip: what plays here, the section's bars, its pattern, and how its prime moves. F's chip says ↺ before: a fill plays the section before it.", { secPop: true, openSec: 2 }],
+  ["5", "Generate", "A seed you can type, Generate, Keep; three kept seeds, the recalled one lit. One Ctrl+Z undoes a generation.", { seedFocus: true, keptOn: 0, toast: true, genHover: false }],
+  ["6a", "State: form off · a 64-step pattern on page 4", "Form off: one section, endless; fill still works, vary has nothing to move (dimmed).", { formOff: true, len: 64, page: 3, now: 52, steps: (function () { var s = []; for (var i = 0; i < 64; i++) { s.push(i % 3 === 2 ? [-1] : [(i * 7 + (i >> 4)) % 5, i % 8, 0, i % 4 === 0 ? 1 : 0]); } return s; })() }],
+  ["6b", "State: sound off", "The strip still advances on a preview clock: a dotted playhead, and it says so.", { preview: true }],
+  ["6c", "State: no recording", "Today's text, with the form above it: the arrangement can be set before a recording is attached.", { noRec: true }],
+  ["6d", "State: finding onsets", "The recording is being cut; the line is drawn, its slices wait.", { finding: true, kept: 0 }]
+];
+var SIZES = [[1440, 900], [1024, 700]];
+var sheet = document.getElementById("sheet");
+FRAMES.forEach(function (f) {
+  var fr = document.createElement("section"); fr.className = "frame";
+  fr.innerHTML = '<h3>Frame ' + f[0] + ' · <b>' + f[1] + '</b></h3><p class="cap" style="margin:0"><span style="font-size:var(--t-sm);color:var(--dim);max-width:66ch;line-height:1.5">' + f[2] + '</span></p>';
+  var pair = document.createElement("div"); pair.className = "pair";
+  SIZES.forEach(function (sz) {
+    var sc = document.createElement("div"); sc.className = "screen"; sc.id = "f" + f[0] + "-" + sz[0] + "x" + sz[1];
+    sc.style.width = sz[0] + "px"; sc.style.height = sz[1] + "px";
+    sc.innerHTML = panel(f[3]);
+    pair.appendChild(sc);
+  });
+  fr.appendChild(pair); sheet.appendChild(fr);
+});
+
+var NOTES = document.createElement("section"); NOTES.className = "frame";
+NOTES.innerHTML = '<h3>How it reads · <b>and what is new</b></h3><ol class="notes">' +
+  '<li><b>The strip</b> sits between the recording and the columns, one row of 48 px; the recording gave that height back, so the panel is no taller than today. Each chip is one place in the order, as wide as its bars (the number is its bars); the bar playing is lit and the playhead runs through it. <b>F ↺ before</b>: a fill bar plays the section before it, so its chip is dashed and keeps a minimum width. <b>+</b> adds a section; Delete on a focused chip removes it; arrows move between chips.</li>' +
+  '<li><b>presets</b> loads AABA · ABAB · ABAC · A A′ B · ABACA, each also “+ fill + break”. <b>fill</b> off/4/8 makes the last bar of every 4 or 8 a fill (counted on the form’s running bar). <b>vary</b> is how far a prime (A′) moves from its section.</li>' +
+  '<li><b>The line</b>: tabs A B C pick the pattern you edit; <b>steps</b> sets its length (1–64). The grid shows 16 steps at a time; the page buttons are a toggle, not a scroll, and the pages past its length are hatched and off. Steps past the length are dimmed.</li>' +
+  '<li><b>A step</b> can play sometimes (25/50/75 %: the cell is hatched) and on some loops only (1:2 … last: a dark dot in the cell). The popover says it in words.</li>' +
+  '<li><b>chain</b>: loop 1 of a pattern inside a section plays op 1, loop 2 op 2, and so on round; the lit chip is the loop playing. + offers repeat · sequence ±N · invert · retrograde · rotate ±N · augment (the loop grows) · diminish · fragment N. <b>cadence auto</b> (set when a form is first made) lands a section’s last note on the root before an A or at the form’s end, the 5th elsewhere; <b>breath</b> rests the last N steps.</li>' +
+  '<li><b>Generate</b> writes A, B (answering A) and C, the chain and the cadence from the seed; a new seed each press, or type one. <b>Keep</b> adds it to the kept chips (up to 8); a chip recalls it. One Ctrl+Z undoes a generation.</li>' +
+  '<li><b>Fit</b>: measured in every frame below at 1440×900 and 1024×700: nothing scrolls, nothing spills its column, the strip or a popover (a popover overlays the columns beside it, as today). Main measures 0 too; the Line column is the tallest and ends ' +
+  '69 px above the bottom at 1024×700 (main: the panel ended 158 px above it).</li></ol>';
+sheet.insertBefore(NOTES, sheet.children[1]);
+/* popovers placed from the layout, as the live panel places its own */
+function place() {
+  placeHeads(document);
+  [].forEach.call(document.querySelectorAll(".screen"), function (sc) {
+    var sp = sc.querySelector("#steppop"), cell = sc.querySelector("#openstep");
+    if (sp && cell) {
+      var w = sp.parentNode.getBoundingClientRect(), c = cell.getBoundingClientRect(), pw = sp.offsetWidth, sb = sc.getBoundingClientRect();
+      var left = Math.max(sb.left - w.left + 8, Math.min(sb.right - w.left - pw - 8, c.left - w.left - pw / 2 + c.width / 2));
+      var top = c.bottom - w.top + 8;
+      if (w.top + top + sp.offsetHeight > sb.bottom - 8) { top = c.top - w.top - sp.offsetHeight - 8; sp.classList.add("up"); }   /* no room under it: it opens upward */
+      sp.style.left = left + "px"; sp.style.top = top + "px"; sp.style.setProperty("--tip", (c.left - w.left - left + c.width / 2) + "px");
+    }
+    var qp = sc.querySelector("#secpop"), chip = sc.querySelector(".chip.open");
+    if (qp && chip) {
+      var b = qp.parentNode.getBoundingClientRect(), r = chip.getBoundingClientRect();
+      var l = Math.max(0, Math.min(b.width - qp.offsetWidth, r.left - b.left + r.width / 2 - qp.offsetWidth / 2));
+      qp.style.left = l + "px"; qp.style.top = (r.bottom - b.top + 8) + "px"; qp.style.setProperty("--tip", (r.left - b.left + r.width / 2 - l) + "px");
+    }
+  });
+}
+(document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(place);
+</script>
+</body>
+</html>
