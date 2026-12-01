@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <type_traits>
 
 namespace form {
 enum Sec { A, B, C, F, X, NSEC };                            /* F fill, X break */
@@ -41,6 +42,7 @@ inline const Section DEFAULTS[NSEC] = {
 struct Cfg { bool present = false, on = false; uint32_t seed = 1; uint8_t fill = 0; float vary = 0.5f;
              Section sec[NSEC] = { DEFAULTS[A], DEFAULTS[B], DEFAULTS[C], DEFAULTS[F], DEFAULTS[X] };
              uint8_t order[ORDER_MAX] = { A }; bool prime[ORDER_MAX] = {}; int n = 1; int bars = 4; };   /* POD: copied through the inbox */
+static_assert(std::is_trivially_copyable<Cfg>::value, "copied through the inbox");
 
 inline double clampd(const Json *j, const char *k, double def, double lo, double hi) {
     double v = j ? j->n(k, def) : def;
@@ -68,10 +70,13 @@ inline void form_of(const Json *j, Cfg &c) {
         t.glide = (uint8_t)clampd(o, "glide", t.glide, 0, 16);
         /* dev: "auto" or [op, arg]; ops as the route chain's (rotate joins with comp::develop); unknown -> auto */
         if (const Json *d = o->get("dev")) {
-            static const char *const OPS[] = { "repeat", "seq", "invert", "retro", "augment", "diminish", "fragment" };
+            /* by name: Task 3 appends OP_ROTATE after OP_CADENCE (8) - then write comp::OP_ROTATE here */
+            static const struct { const char *name; int op; } OPS[] = { { "repeat", comp::OP_REPEAT }, { "seq", comp::OP_SEQ },
+                { "invert", comp::OP_INVERT }, { "retro", comp::OP_RETRO }, { "augment", comp::OP_AUGMENT }, { "diminish", comp::OP_DIMINISH },
+                { "fragment", comp::OP_FRAGMENT }, { "cadence", comp::OP_CADENCE }, { "rotate", comp::OP_CADENCE + 1 } };
             int op = -1;
             if (d->kind == Json::ARR && d->at(0) && d->at(0)->kind == Json::STR)
-                for (int k = 0; k < 7; k++) if (d->at(0)->str == OPS[k]) op = k;
+                for (auto &o : OPS) if (d->at(0)->str == o.name) op = o.op;
             t.dev_auto = op < 0;
             if (op >= 0) {
                 double a = d->at(1) && d->at(1)->kind == Json::NUM && std::isfinite(d->at(1)->num) ? d->at(1)->num : 0;
@@ -109,7 +114,7 @@ inline Pos at(const Cfg &c, long long bar) {
         p.sec = p.prev_sec = A;
         p.bar_in = bar > 0x3FFFFFFF ? 0x3FFFFFFF : (int)bar;   /* ponytail: bar_in saturates after ~1e9 bars (decades) */
         p.to_change = 0x3FFFFFFF;
-        p.fill = c.fill && bar % c.fill == c.fill - 1;
+        p.fill = c.fill && (bar + 1) % c.fill == 0;
         return p;
     }
     int L = c.bars > 0 ? c.bars : 1;
@@ -118,8 +123,9 @@ inline Pos at(const Cfg &c, long long bar) {
     while (p.idx < c.n - 1 && pos >= start + c.sec[c.order[p.idx]].bars) start += c.sec[c.order[p.idx++]].bars;
     p.sec = c.order[p.idx]; p.prime = c.prime[p.idx];
     p.bars = c.sec[p.sec].bars; p.bar_in = pos - start; p.start_bar = p.pass * L + start;
-    p.prev_sec = c.order[(p.idx + c.n - 1) % c.n];
-    p.fill = p.sec == F || (c.fill && p.bar_in % c.fill == c.fill - 1);
+    p.prev_sec = X;   /* an all-F order: the break's (a rest) */
+    for (int k = 1; k <= c.n; k++) { int s = c.order[(p.idx + c.n - k) % c.n]; if (s != F) { p.prev_sec = s; break; } }
+    p.fill = p.sec == F || (c.fill && (bar + 1) % c.fill == 0);   /* fills count on the form's running bar */
     p.to_change = p.bars - p.bar_in;
     for (int k = 1; k < c.n; k++) {
         int s = c.order[(p.idx + k) % c.n];
@@ -147,8 +153,9 @@ inline bool cond_ok(int cond, int loop, int loops_in_section, bool fill) {
     }
 }
 
-/* every grid-mode draw: seeded by (seed, bar, lane, n), never Piece::rnd. n < 977 per lane (rand01 mixes lane*977+n). */
-inline double draw(uint32_t seed, long long bar, int lane, int n) { return comp::rand01(seed, bar, lane, n); }
+/* every grid-mode draw: seeded by (seed, bar, lane, n), never Piece::rnd. The lane (< 16) is folded into the bar so lanes
+   never share numbers (rand01 mixes voice*977+n, which would overlap lanes once n reaches 977). */
+inline double draw(uint32_t seed, long long bar, int lane, int n) { return comp::rand01(seed, bar * 16 + lane, 0, n); }
 enum Lane { L_PROB = 1, L_VARY, L_HUMAN, L_GRAIN, L_MUT, L_RATCHET, L_PRIME, L_PSPREAD };
 struct Stream { uint32_t seed; long long bar; int lane, n = 0; double operator()() { return draw(seed, bar, lane, n++); } };
 }

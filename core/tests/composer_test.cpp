@@ -2047,6 +2047,9 @@ static void test_form() {
       assert(c.sec[B].bars == 4 && c.sec[B].density == 1.4f && c.sec[B].pat == 1 && c.sec[B].scene == 1 && !c.sec[B].dev_auto
              && c.sec[B].dev_op == comp::OP_SEQ && c.sec[B].dev_arg == 2 && c.sec[B].glide == 2);
       assert(c.sec[X].bars == 2 && c.sec[X].density == 0.15f && c.sec[X].pat == -1);
+      /* fill 8 counts on the form's running bar: every 8th bar fills across 4-bar sections; F fills */
+      for (int b = 0; b < 29 * 3; b++) assert(at(c, b).fill == ((b + 1) % 8 == 0 || at(c, b).sec == F));
+      assert(at(c, 7).fill && at(c, 7).idx == 1 && at(c, 15).fill && at(c, 15).prime && at(c, 16).fill && at(c, 16).prev_sec == A && !at(c, 8).fill);
       assert(same_sec(c.sec[A], form::DEFAULTS[A]) && same_sec(c.sec[C], form::DEFAULTS[C])); }
     /* the bar math */
     { Cfg c = form_cfg(R"({"form":{"on":true,"order":"A A B A' C"}})");
@@ -2063,6 +2066,14 @@ static void test_form() {
       assert(at(c, 7).fill && at(c, 15).fill && !at(c, 8).fill && !at(c, 0).fill && at(c, 16).fill && at(c, 16).sec == F && !at(c, 17).fill); }
     { Cfg c = form_cfg(R"({"form":{"on":true,"order":"A F F X","sections":{"F":{"bars":3}}}})");
       for (int b = 4; b < 10; b++) assert(at(c, b).fill && at(c, b).sec == F); assert(!at(c, 10).fill); }
+    /* the section before an F skips F tokens (wrapping); an all-F order falls back to X's (a rest) */
+    { Cfg c = form_cfg(R"({"form":{"on":true,"order":"A F F B"}})");
+      assert(at(c, 4).sec == F && at(c, 4).prev_sec == A && at(c, 5).sec == F && at(c, 5).prev_sec == A && at(c, 6).prev_sec == A && at(c, 0).prev_sec == B); }
+    { Cfg c = form_cfg(R"({"form":{"on":true,"order":"F'F"}})"); assert(c.n == 2 && at(c, 1).prev_sec == X && c.sec[X].pat == -1); }
+    /* dev ops by name, not position */
+    { Cfg c = form_cfg(R"({"form":{"sections":{"A":{"dev":["cadence",1]},"B":{"dev":["rotate",-3]},"C":{"dev":["fragment",20]}}}})");
+      assert(c.sec[A].dev_op == comp::OP_CADENCE && !c.sec[A].dev_auto && c.sec[B].dev_op == comp::OP_CADENCE + 1 && c.sec[B].dev_arg == -3 && !c.sec[B].dev_auto
+             && c.sec[A].dev_op != c.sec[B].dev_op && c.sec[C].dev_op == comp::OP_FRAGMENT && c.sec[C].dev_arg == 8); }
     { Cfg c = form_cfg(R"({"form":{"on":false,"order":"B C","fill":4}})");
       Pos p = at(c, 1000); assert(p.idx == 0 && p.sec == A && p.start_bar == 0 && p.bar_in == 1000 && p.pass == 0 && !p.fill && at(c, 1003).fill && !at(c, 1004).fill); }
     /* junk */
@@ -2088,6 +2099,9 @@ static void test_form() {
     { double s = 0; for (int i = 0; i < 100000; i++) { double d = draw(48213, i / 16, L_PROB, i % 16); assert(d >= 0 && d < 1); s += d; }
       assert(std::fabs(s / 100000 - 0.5) < 0.01);
       assert(draw(7, 12, L_VARY, 3) == draw(7, 12, L_VARY, 3) && draw(7, 12, L_VARY, 3) != draw(8, 12, L_VARY, 3));
+      /* lanes never share numbers, however far n runs */
+      assert(draw(48213, 5, L_PROB, 977) != draw(48213, 5, L_VARY, 0));
+      for (int i = 0; i < 5000; i++) assert(draw(48213, 5, L_PROB, i) != draw(48213, 5, L_VARY, i) && draw(48213, 5, L_MUT, i) != draw(48213, 5, L_RATCHET, i));
       Stream a{ 7, 12, L_MUT }, b{ 7, 12, L_MUT }; double x[8];
       for (double &v : x) v = a(); for (double v : x) assert(v == b()); assert(x[0] != x[1] && x[0] == draw(7, 12, L_MUT, 0)); }
     std::printf("form ok: sections, order, primes, bar math, conditions, seeded draws\n");
