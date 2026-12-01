@@ -688,7 +688,10 @@ struct Rhythm {
     bool used = false, dying = false; double free_at = 0;
     bool grains = false;
     bool melody = false;              /* Melody: a grains point's voices and recording, its own line (grains is true too) */
-    int mstep = 0;                    /* Melody: the step of its line playing next (0..15, whatever the rhythm's steps) */
+    int mstep = 0;                    /* Melody: the step of its line playing next (0..len-1, whatever the rhythm's steps) */
+    long long g0 = -1;                /* seq 1, grid Melody: the tick its developed loop (mdev) starts on; -1 none yet */
+    comp::MNote mdev[64];             /* that loop by step (len 0: a rest): the pattern after the prime, the chain and the cadence */
+    int mcad = -1;                    /* the loop's cadence step (-1 none): vary leaves its degree */
     RhythmCfg cfg;
     Ctl gain;
     float host_g = 0;                 /* the level the walk last gave it, before any solo */
@@ -2632,19 +2635,20 @@ struct Piece : Device {
     }
     /* Melody: one step of the line - its slice, re-pitched to its chord degree folded into the register, sampler-style (higher
        is shorter), under the note's envelope. vary moves a note to a neighbouring chord tone or another slice now and then. */
-    void fire_melody(Rhythm &R, double time, double step_secs, int at) {
+    /* seq 1: the step comes in (its degree may be developed past 0-4: it folds by octaves); `draw` is rnd on the old path,
+       the form's stream in grid mode (where vary is not clamped to 0-4, and `still` - the cadence - keeps its degree) */
+    template <class D> void fire_melody(Rhythm &R, double time, double step_secs, MelStep st, int at, bool grid, bool still, D &&draw) {
         const MelCfg &m = R.cfg.m; const Src &b = R.gsrc;
         if (!b.data || b.frames < 64) return;
-        MelStep st = m.pat[0].st[at & 15];
-        if (st.d < 0) return;
+        if (!grid && st.d < 0) return;   /* grid: a rest is an empty mdev slot; a developed degree below 0 is a note */
         const double v = m.vary;
         if (v > 0) {
-            if (rnd() < v * 0.5) st.d = std::max(0, std::min(4, st.d + (rnd() < 0.5 ? -1 : 1)));
-            if (m.ns > 1 && rnd() < v * 0.3) st.s = (int)(rnd() * m.ns) % m.ns;
+            if (draw() < v * 0.5) { const int d = st.d + (draw() < 0.5 ? -1 : 1); if (!still) st.d = (int8_t)(grid ? d : std::max(0, std::min(4, d))); }
+            if (m.ns > 1 && draw() < v * 0.3) st.s = (int)(draw() * m.ns) % m.ns;
         }
         static const int DM[5] = { 62, 65, 69, 72, 76 };   /* off every route, before any chord: D minor, as the stretch keeps */
         const int nt = H.ntones > 0 ? H.ntones : 5; const int *tones = H.ntones > 0 ? H.tones : DM;
-        int t = tones[comp::wrap(st.d, nt)] + 12 * (st.d / nt);
+        int t = tones[comp::wrap(st.d, nt)] + 12 * floor_div(st.d, nt);
         while (t < m.lo) t += 12;
         while (t > m.hi) t -= 12;
         t += 12 * st.o;
@@ -2664,10 +2668,71 @@ struct Piece : Device {
         if (!gv) return;
         double a = std::max(0.002, m.attack * len), d = std::max(0.002, m.decay * len), rel = std::max(0.004, m.release * len);   /* every stage floored, as a grain's: no step to the sustain */
         if (a + d + rel > len) { const double k = len / (a + d + rel); a *= k; d *= k; rel *= k; }
-        const double w = m.gain * (st.acc ? 1.4 : 1) * (1 + (rnd() - 0.5) * v * 0.3);
+        const double w = m.gain * (st.acc ? 1.4 : 1) * (1 + (draw() - 0.5) * v * 0.3);
         *gv = GrainV{ true, sl.at * sr, rate, time, a, d, std::max(0.0, len - a - d - rel), m.sustain, w, len };
         R.gm[R.gmi] = { time, dur > 0 ? sl.at / dur : 0, dur > 0 ? std::min(1.0, sl.len / dur) : 0 }; R.gmi = (R.gmi + 1) % 96; R.gmn = std::min(96, R.gmn + 1);
         if (on_note) on_note(note_ctx, 30, 440 * std::pow(2.0, (t - 69) / 12.0), at, time, 0);
+    }
+    /* seq 1: does step i (loop `loop` of an occurrence of `loops`) sound - its condition, then its probability (bar-keyed) */
+    static bool mel_plays(const form::Cfg &F, const MelStep &s, long long bar, int i, long long loop, int loops, bool fill) {
+        if (!form::cond_ok(s.c, (int)(loop & 0x3FFFFFFF), loops, fill)) return false;   /* 2^30: keeps every N:4 phase */
+        return s.p >= 100 || form::draw(F.seed, bar, form::L_PROB, (int)((i + 64 * loop) & 0x7FFFFFFF)) < s.p / 100.0;
+    }
+    /* seq 1: a loop's line, once at its start (or when the point joins mid-loop): pattern P developed by the prime's op (a
+       prime only), then by chain[loop mod n]; on the occurrence's last loop the last step that sounds gets the cadence */
+    void melody_develop(Rhythm &R, const form::Pos &p, const MelPat &P, long long loop, int loops, long long steps, int stride) {
+        const MelCfg &m = R.cfg.m; const form::Cfg &F = R.cfg.form; const int len = P.len;
+        comp::MNote a[64], b[64]; int n = 0;
+        for (int i = 0; i < len; i++) if (P.st[i].d >= 0) { comp::MNote &x = a[n++]; x = comp::MNote{}; x.deg = P.st[i].d; x.oct = P.st[i].o; x.start = (uint8_t)i; x.len = 1; x.tag = (uint8_t)i; }
+        uint8_t op = comp::OP_REPEAT; int8_t arg = 0;
+        if (p.prime) {
+            const form::Section &S = F.sec[p.sec]; op = S.dev_op; arg = S.dev_arg;
+            if (S.dev_auto) {   /* keyed by (seed, letter): every A' of every pass the same */
+                const int pick = (int)(form::draw(F.seed, p.sec, form::L_PRIME, 0) * 4);
+                op = pick == 0 ? comp::OP_SEQ : pick == 1 ? comp::OP_INVERT : pick == 2 ? comp::OP_RETRO : comp::OP_ROTATE;
+                arg = pick == 0 ? (int8_t)((form::draw(F.seed, p.sec, form::L_PRIME, 1) < 0.5 ? -1 : 1) * (1 + std::lround(2 * F.vary)))
+                    : pick == 3 ? (int8_t)std::lround(len * F.vary / 2) : 0;
+            }
+        }
+        n = comp::develop(a, n, len, op, arg, len, b, 64, nullptr);
+        n = comp::develop(b, n, len, m.chain[loop % m.nchain].op, m.chain[loop % m.nchain].arg, len, a, 64, nullptr);
+        for (auto &x : R.mdev) x.len = 0;
+        for (int j = 0; j < n; j++) R.mdev[a[j].start] = a[j];   /* start < len: develop clips to the phrase */
+        R.mcad = -1;
+        if (!m.cadence || loop != loops - 1 || steps < 0) return;
+        for (int j = len - 1; j >= 0; j--) {
+            const long long nj = loop * len + j; if (nj >= steps - m.breath || !R.mdev[j].len) continue;
+            const long long bj = p.start_bar + nj * stride / 16;
+            if (!mel_plays(F, P.st[R.mdev[j].tag], bj, j, loop, loops, form::at(F, bj).fill)) continue;
+            const bool root = m.cadence == 1 || (m.cadence == 3 && (p.idx == F.n - 1 || F.order[p.idx + 1] == form::A));   /* auto: root before A or at the form's end */
+            R.mdev[j].deg = root ? 0 : 2; R.mcad = j; break;
+        }
+    }
+    /* seq 1, a Melody point with a form: its step from the transport (tick k = ticks - 1) and the form, every draw seeded */
+    void melody_grid(Rhythm &R, double time, int stride) {
+        const RhythmCfg &r = R.cfg; const MelCfg &m = r.m; const form::Cfg &F = r.form;
+        const long long k = ticks - 1, bar = k / 16;
+        const form::Pos p = form::at(F, bar);
+        const long long rel = k - 16 * p.start_bar;
+        if (rel % stride) return;
+        const long long n = rel / stride;
+        int pat = F.sec[p.sec].pat;
+        if (pat == form::PAT_PREV) pat = F.sec[p.prev_sec].pat;   /* F: the section before (never F itself) */
+        if (pat < 0) return;
+        const MelPat &P = m.pat[pat]; const int len = P.len;
+        const bool endless = p.bars == 0;                          /* form off: one endless A - no last loop, cadence or breath */
+        const long long steps = endless ? -1 : (16LL * p.bars + stride - 1) / stride;
+        const int loops = endless ? 0x7FFFFFFF : (int)((steps + len - 1) / len);
+        if (!endless && n >= steps - m.breath) return;
+        const long long loop = n / len; const int i = (int)(n % len);
+        const long long key = 16 * p.start_bar + loop * len * stride;
+        if (R.g0 != key) { R.g0 = key; melody_develop(R, p, P, loop, loops, steps, stride); }
+        const comp::MNote &x = R.mdev[i]; if (!x.len) return;
+        MelStep st = P.st[x.tag];
+        if (!mel_plays(F, st, bar, i, loop, loops, p.fill)) return;
+        st.d = x.deg;
+        form::Stream vs{ F.seed, bar, form::L_VARY, (int)(k % 16) * 8 };   /* a step's own draws within its bar */
+        fire_melody(R, time, div_seconds(r.div, patch.tempo) * stride, st, i, true, i == R.mcad, vs);
     }
     static double stretch_rate(double a) { a = a < 0 ? 0 : (a > 1 ? 1 : a); return 1 - a * 0.85; }
     void rhythm_step(double time) {
@@ -2679,6 +2744,7 @@ struct Piece : Device {
             if (!R.fx_ready && !R.grains) { apply_hit_fx(R, time); R.fx_ready = true; }
             int stride = stride_of(r.div, 1);
             R.tick++;
+            if (R.melody && r.grid) { melody_grid(R, time, stride); continue; }
             if (!R.grains && (R.tick - 1) % 16 == 0) {           /* advanceSentence */
                 R.bars++;
                 if (R.bars >= std::max(1, r.sentence_bars) && r.has_sentence) {
@@ -2692,7 +2758,11 @@ struct Piece : Device {
             int steps = std::max(1, std::min(64, r.steps));
             int at = R.step % steps;
             R.step = (R.step + 1) % steps;
-            if (R.melody) { fire_melody(R, time, div_seconds(r.div, patch.tempo) * stride, R.mstep); R.mstep = (R.mstep + 1) & 15; continue; }
+            if (R.melody) {   /* no form: its own counter, pattern A, rnd - as before seq 1 */
+                const MelPat &P = r.m.pat[0];
+                fire_melody(R, time, div_seconds(r.div, patch.tempo) * stride, P.st[R.mstep % P.len], R.mstep, false, false, [&] { return rnd(); });
+                R.mstep = (R.mstep + 1) % P.len; continue;
+            }
             if (R.grains) {
                 const GrainCfg &g = r.g;
                 if (g.pulses > 0 && euclid_at(std::min((int)g.pulses, steps), steps, (int)g.rotate, at))
@@ -2837,7 +2907,7 @@ struct Piece : Device {
         for (int h = 0; h < FS_MAX_VOICES; h++) {
             auto &op = in.r[h]; Rhythm &R = rh[h];
             if (op.op == 1) {
-                R.used = true; R.dying = false; R.cfg = op.cfg; R.grains = op.grains; R.melody = op.melody; R.mstep = 0; for (auto &k : R.trk) k = Trk{};
+                R.used = true; R.dying = false; R.cfg = op.cfg; R.grains = op.grains; R.melody = op.melody; R.mstep = 0; R.g0 = -1; for (auto &k : R.trk) k = Trk{};
                 R.lvl = 0; R.gmi = R.gmn = 0; R.cr = ChordRes(); R.opos = 0; R.mix_s = -1;
                 R.eq.init(sr); for (int k = 0; k < 5; k++) R.eq.set(k, R.cfg.eq[k][0], R.cfg.eq[k][1], R.cfg.eq[k][2]);
                 R.tick = 0; R.step = 0; R.live = false; R.bars = 0; R.sentence_idx = 0; R.fx_ready = false;
@@ -2846,7 +2916,7 @@ struct Piece : Device {
                 init_hits(R, false);
                 for (auto &hs : R.hit) { for (auto &pv : hs.pv) pv.on = false; hs.gp_on = false; for (auto &g : hs.gs) g.on = false; }
             } else if (op.op == 3 && R.used && !R.dying) {
-                R.cfg = op.cfg; R.fx_ready = false;
+                R.cfg = op.cfg; R.fx_ready = false; R.g0 = -1;
                 for (int k = 0; k < 5; k++) R.eq.set(k, R.cfg.eq[k][0], R.cfg.eq[k][1], R.cfg.eq[k][2]);
                 R.gain.p.linearRampTo(rhythm_level(R, h), 0.35, now);
             } else if (op.op == 2 && R.used && !R.dying) {

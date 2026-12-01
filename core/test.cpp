@@ -7,6 +7,7 @@
 #include "eq.hpp"
 #include "json.hpp"
 #include "composer.hpp"
+#include "form.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <map>
 #include <functional>
 
 /* Every note the route engine plays over a 60 s walk, hashed (frequencies to 1 mHz), with fixed draws. */
@@ -474,10 +476,14 @@ static double click_at(const std::vector<float> &st, double at_s, double sr) {
 }
 /* `secs` of one rhythm point (kind 0 hits, 1 grains, 2 melody) on the clean route of the Melody test, added at `add_at_s`, with synthetic sources;
    stereo interleaved; `log` (if given) collects the notes */
-static std::vector<float> point_render(const char *rhythm_json, int kind, double secs, unsigned draw_seed, double add_at_s = 0, NoteLog *log = nullptr) {
+/* Melody's notes (role 30) with their times and steps: on_note passes the step as `dur` */
+struct MLog { std::vector<double> t, f; std::vector<int> at; };
+static void mlog_note(void *p, int role, double f, double at, double t, double) { if (role != 30) return; MLog *l = (MLog *)p; l->t.push_back(t); l->f.push_back(f); l->at.push_back((int)at); }
+static std::vector<float> point_render(const char *rhythm_json, int kind, double secs, unsigned draw_seed, double add_at_s = 0, NoteLog *log = nullptr, MLog *mlog = nullptr) {
     const double SR = 48000; const int B = 128; const double PI2 = 2 * 3.141592653589793;
     fs_device *pc = fs_create("piece"); fs_prepare(pc, (float)SR, B);
-    unsigned seed = draw_seed; fs_piece_test_hooks(pc, fixed_draw, &seed, log ? log_note : nullptr, log);
+    unsigned seed = draw_seed;
+    if (mlog) fs_piece_test_hooks(pc, fixed_draw, &seed, mlog_note, mlog); else fs_piece_test_hooks(pc, fixed_draw, &seed, log ? log_note : nullptr, log);
     const int r = fs_piece_add_route(pc, "{\"version\":17,\"key\":50,\"tempo\":90,\"prog\":[{\"r\":0,\"q\":\"m7\"}],\"voice\":{\"on\":false},\"sect\":{\"on\":false},\"v3\":{\"on\":false},\"bed\":{\"on\":false},\"zones\":{\"on\":false},\"rfx\":{\"drive\":0,\"delayWet\":0,\"revWet\":0,\"cutoff\":20000}}");
     const int blocks = (int)(secs * SR / B), add_b = (int)(add_at_s * SR / B); int h = -1;
     std::vector<float> o; o.reserve((size_t)blocks * B * 2);
@@ -595,6 +601,135 @@ static void test_seq() {
         std::sort(ms.begin(), ms.end());
         std::printf("seq melody cfg: every new key reads back, defaults are today's, junk clamps; patch read maximal (%zu bytes) median %.3f ms, worst %.3f (limit 1.0)\n", mx.size(), ms[25], ms.back());
         assert(ms[25] <= 1.0);
+    }
+    {   /* seq melody form (Part 1 Task 5): Melody plays its form on the transport's bars */
+        const double SIX = 60.0 / 90 / 4;                        /* point_render's route: 90 bpm; a tick is a sixteenth */
+        const std::string S = R"("slices":[[2.2,0.6,220]])";      /* the source's 220 Hz sine half */
+        typedef std::map<long long, std::pair<double, int>> Ticks;   /* tick -> (frequency, step) */
+        auto steps = [](std::vector<int> d, int p = 100, std::vector<int> c = {}) {
+            std::string o = "[";
+            for (size_t i = 0; i < d.size(); i++) o += std::string(i ? "," : "") + "[" + std::to_string(d[i]) + ",0,0,0," + std::to_string(p) + "," + std::to_string(i < c.size() ? c[i] : 0) + "]";
+            return o + "]"; };
+        auto rep = [](int d, int n) { return std::vector<int>(n, d); };
+        auto mel = [&](const std::string &inner, const std::string &form) { return R"({"melody":{"vary":0,)" + S + "," + inner + R"(},"form":)" + form + "}"; };
+        auto play = [&](const std::string &js, double bars, double add = 0, unsigned ds = 11) {
+            MLog l; point_render(js.c_str(), 2, bars * 16 * SIX + 0.05, ds, add, nullptr, &l);
+            Ticks m;
+            for (size_t i = 0; i < l.t.size(); i++) {
+                const double kf = l.t[i] / SIX; const long long k = std::llround(kf);
+                assert(std::fabs(kf - k) < 1e-6 && !m.count(k));   /* on the tick grid, one note per tick */
+                m[k] = { l.f[i], l.at[i] };
+            }
+            return m; };
+        auto f = [](const Ticks &m, long long k) { auto it = m.find(k); assert(it != m.end()); return it->second.first; };
+        auto bar = [&](const Ticks &m, long long b) { std::vector<double> v; for (int k = 0; k < 16; k++) v.push_back(f(m, 16 * b + k)); return v; };
+        const std::string A1 = R"({"on":true,"order":"A","sections":{"A":{"bars":1}}})";
+        /* 1 polymeter: len 5 with "form":{} - every step sounds, the line's period is 5 across the bar lines */
+        {   const Ticks m = play(mel(R"("len":5,"steps":)" + steps({ 0, 1, 2, 3, 1 }), "{}"), 8);
+            for (long long k = 0; k < 128; k++) { assert(m.count(k) && m.at(k).second == k % 5); if (k >= 5) assert(f(m, k) == f(m, k - 5)); }
+            assert(f(m, 0) != f(m, 1) && f(m, 1) != f(m, 2));
+            std::printf("seq melody form 1: len 5 polymeter, 128 onsets in 8 bars, period 5 across the bar lines\n"); }
+        /* 2 sections: A root, B fifth, 2 bars each */
+        {   const Ticks m = play(mel(R"("steps":)" + steps(rep(0, 16)) + R"(,"pats":[{"len":16,"steps":)" + steps(rep(2, 16)) + "}]",
+                                     R"({"on":true,"order":"A B","sections":{"A":{"bars":2},"B":{"bars":2}}})"), 5);
+            const double R0 = f(m, 0), Q = f(m, 32);
+            for (long long k = 0; k < 80; k++) assert(f(m, k) == ((k / 16) % 4 < 2 ? R0 : Q));
+            const double fr = std::fabs(std::log2(Q / R0)), fl = fr - std::floor(fr);
+            assert(std::fabs(fl - 0.585) < 0.01 || std::fabs(fl - 0.415) < 0.01);
+            std::printf("seq melody form 2: A A B B A - root, root, fifth, fifth, root\n"); }
+        /* 3 the chain on repeats: loop 0 as written, loop 1 +1, loop 2 as written */
+        {   const Ticks m = play(mel(R"("len":4,"chain":[["repeat",0],["seq",1]],"steps":)" + steps({ 0, 1, 2, 0 }), A1), 2);
+            const Ticks w = play(mel(R"("len":4,"steps":)" + steps({ 0, 1, 2, 0 }), A1), 0.3), u = play(mel(R"("len":4,"steps":)" + steps({ 1, 2, 3, 1 }), A1), 0.3);
+            for (long long k = 0; k < 32; k++) assert(f(m, k) == f((k % 16) / 4 % 2 ? u : w, k % 4));
+            assert(f(w, 0) != f(u, 0));
+            std::printf("seq melody form 3: chain repeat / seq +1 alternates loop by loop\n"); }
+        /* 4 primes: A' = develop(A, invert) note for note; "auto" picks one of its ops, the same on every pass */
+        {   comp::MNote a[4], o[64]; const int A4[4] = { 2, 3, 4, 3 };
+            for (int i = 0; i < 4; i++) { a[i] = comp::MNote{}; a[i].deg = (int8_t)A4[i]; a[i].start = (uint8_t)i; a[i].len = 1; a[i].tag = (uint8_t)i; }
+            const int n = comp::develop(a, 4, 4, comp::OP_INVERT, 0, 4, o, 64, nullptr); assert(n == 4);
+            std::vector<int> inv(4); for (int i = 0; i < 4; i++) inv[o[i].start] = o[i].deg;
+            const std::string A = R"("len":4,"steps":)" + steps({ 2, 3, 4, 3 });
+            const Ticks p = play(mel(A, R"({"on":true,"order":"A A'","sections":{"A":{"bars":1,"dev":["invert",0]}}})"), 2);
+            const Ticks r = play(mel(R"("len":4,"steps":)" + steps(inv), A1), 0.3);
+            for (int k = 0; k < 16; k++) { assert(f(p, 16 + k) == f(r, k % 4)); assert(f(p, k) == f(p, k % 4)); }
+            assert(f(p, 17) != f(p, 1));
+            const char *ops[5] = { R"(["seq",2])", R"(["seq",-2])", R"(["invert",0])", R"(["retro",0])", R"(["rotate",1])" };
+            std::vector<std::vector<double>> cand;
+            for (const char *op : ops) cand.push_back(bar(play(mel(A, std::string(R"({"on":true,"vary":0.5,"order":"A A'","sections":{"A":{"bars":1,"dev":)") + op + "}}}"), 2), 1));
+            unsigned sd2 = 4; while ((int)(form::draw(sd2, form::A, form::L_PRIME, 0) * 4) == (int)(form::draw(3, form::A, form::L_PRIME, 0) * 4)) sd2++;   /* a seed that picks another op */
+            for (unsigned sd : { 3u, sd2 }) {
+                const Ticks x = play(mel(A, R"({"on":true,"seed":)" + std::to_string(sd) + R"(,"vary":0.5,"order":"A A'","sections":{"A":{"bars":1,"dev":"auto"}}})"), 4);
+                assert(bar(x, 1) == bar(x, 3));
+                int hit = -1; for (int c = 0; c < 5; c++) if (bar(x, 1) == cand[c]) hit = c;
+                assert(hit >= 0);
+                std::printf("seq melody form 4: seed %u - A' auto plays %s on both passes\n", sd, ops[hit]);
+            } }
+        /* 5 probability 50 on all 16 steps, 400 loops: 50 +- 5 % play; the same twice; another form seed another log */
+        {   const std::string js = mel(R"("steps":)" + steps(rep(0, 16), 50), R"({"seed":5})");
+            const Ticks a = play(js, 400), b = play(js, 400), c = play(mel(R"("steps":)" + steps(rep(0, 16), 50), R"({"seed":6})"), 400);
+            long long n = 0; for (auto &x : a) n += x.first < 6400;
+            const double fr = n / 6400.0;
+            std::printf("seq melody form 5: probability 50 - %.1f %% of 6400 steps play; the log twice identical, another seed differs\n", fr * 100);
+            assert(fr >= 0.45 && fr <= 0.55 && a == b && a != c); }
+        /* 6 conditions: 1:2 even loops, first loop 0, fill in F and on the fill bars of fill 4 */
+        {   const std::string F = R"({"on":true,"fill":4,"order":"A F","sections":{"A":{"bars":4}}})";
+            const Ticks m = play(mel(R"("len":4,"steps":)" + steps({ 0, 1, 2, 3 }, 100, { 1, 9, 7, 0 }), F), 10);
+            const Json fj = Json::parse(F.c_str()); form::Cfg fc; form::form_of(&fj, fc);
+            int inF = 0, onFillBar = 0; std::vector<long long> first;
+            for (long long k = 0; k < 160; k++) {
+                const form::Pos p = form::at(fc, k / 16); const long long n = k - 16 * p.start_bar, loop = n / 4; const int i = (int)(n % 4);
+                const bool want = i == 0 ? loop % 2 == 0 : i == 1 ? loop == 0 : i == 2 ? p.fill : true;
+                assert((m.count(k) == 1) == want);
+                if (want) assert(m.at(k).second == i);
+                if (want && i == 2) (p.sec == form::F ? inF : onFillBar)++;
+                if (want && i == 1) first.push_back(k);
+            }
+            assert(inF == 8 && onFillBar == 8 && first == std::vector<long long>({ 1, 65, 81, 145 }));
+            std::printf("seq melody form 6: conditions 1:2, first, fill (F bars and fill-4 bars) as the table says\n"); }
+        /* 7 cadence auto + breath 2: A ends on the fifth, B on the root, the last two steps rest; without a form, never */
+        {   const Ticks cal = play(mel(R"("len":4,"steps":)" + steps({ 0, 2, 1, 1 }), "{}"), 0.3);
+            const double f0 = f(cal, 0), f2 = f(cal, 1), f1 = f(cal, 2);
+            const std::string AB = R"({"on":true,"order":"A B","sections":{"A":{"bars":1},"B":{"bars":1}}})";
+            const std::string pats = R"(,"pats":[{"len":4,"steps":)" + steps(rep(1, 4)) + "}]";
+            for (int br : { 2, 0 }) {
+                const Ticks m = play(mel(R"("len":4,"cadence":"auto","breath":)" + std::to_string(br) + R"(,"steps":)" + steps(rep(1, 4)) + pats, AB), 4);
+                for (long long k = 0; k < 64; k++) {
+                    const int j = (int)(k % 16);
+                    if (j >= 16 - br) { assert(!m.count(k)); continue; }
+                    assert(f(m, k) == (j == 15 - br ? ((k / 16) % 2 ? f0 : f2) : f1));
+                }
+            }
+            const Ticks e = play(mel(R"("len":4,"cadence":"root","breath":2,"steps":)" + steps(rep(1, 4), 100, { 11, 9, 0, 0 }), "{}"), 8);
+            for (long long k = 0; k < 128; k++) { const int i = (int)(k % 4); const bool want = i == 0 ? false : i == 1 ? k == 1 : true;
+                assert((e.count(k) == 1) == want); if (want) assert(f(e, k) == f1); }
+            std::printf("seq melody form 7: cadence auto - A on the fifth, B on the root; breath 2 rests; form off: no last, cadence or breath, first once\n"); }
+        /* a degree below 0 folds by octaves: seq -1 of the root is the top chord tone an octave down */
+        {   const Ticks c = play(mel(R"("len":5,"lo":36,"steps":)" + steps({ 0, 1, 2, 3, 4 }), "{}"), 0.4);
+            const double oc = std::log2(f(c, 4) / f(c, 0)); const int nt = std::fabs(oc - std::round(oc)) < 1e-6 ? 4 : 5;   /* degree 4 on a 4-tone chord: the root by octaves */
+            const Ticks d = play(mel(R"("len":1,"lo":36,"chain":[["seq",-1]],"steps":)" + steps({ 0 }), "{}"), 0.1);
+            std::printf("seq melody form: degree -1 %.2f Hz, top tone (%d) %.2f Hz\n", f(d, 0), nt - 1, f(c, nt - 1));
+            assert(std::fabs(f(d, 0) * 2 - f(c, nt - 1)) < 1e-9); }
+        /* 8 join, 9 independence: a full form with every draw */
+        const std::string J = R"({"melody":{"vary":0.4,)" + S + R"(,"len":5,"chain":[["repeat",0],["seq",1],["invert",0]],"cadence":"auto","breath":1,"steps":)"
+                            + steps({ 0, 1, 2, 3, -1 }, 70, { 0, 1, 7, 10 }) + R"(,"pats":[{"len":7,"steps":)" + steps({ 4, 2, 0, 1, 3, 2, 1 }, 80) + R"(}]},)"
+                            + R"("form":{"on":true,"seed":9,"fill":4,"vary":0.5,"order":"A B A' F","sections":{"A":{"bars":2},"B":{"bars":2}}}})";
+        {   const Ticks a = play(J, 9), b = play(J, 9, 13.4);
+            Ticks a7, b7; for (auto &x : a) if (x.first >= 112) a7.insert(x); for (auto &x : b) if (x.first >= 112) b7.insert(x);
+            assert(a7.size() > 8 && a7 == b7 && b.begin()->first >= 80);
+            std::printf("seq melody form 8: added at bar 0 and at bar 5 - from bar 7 on the same %zu notes\n", a7.size()); }
+        {   const auto a = point_render(J.c_str(), 2, 12, 11), b = point_render(J.c_str(), 2, 12, 99);
+            assert(a == b);
+            std::printf("seq melody form 9: two global draw seeds - output bit-identical\n"); }
+        /* 10 no clicks at a section start (long notes); the same pattern either side: the same level */
+        {   const std::string C = R"({"div":"4n","melody":{"vary":0,)" + S + R"(,"gate":1,"attack":0.3,"release":0.6,"len":4,"steps":)" + steps({ 0, 2, 1, 3 })
+                                + R"(},"form":{"on":true,"order":"A B A B","sections":{"A":{"bars":1},"B":{"bars":1,"pat":0}}}})";
+            const auto st = point_render(C.c_str(), 2, 11, 11); const double SR = 48000, BAR = 16 * SIX;
+            auto rms = [&](double t0) { double e = 0; long n = 0; for (long i = (long)(t0 * SR); i < (long)((t0 + BAR) * SR); i++, n++) e += (double)st[2 * i] * st[2 * i]; return 10 * std::log10(e / n + 1e-30); };
+            for (int b = 1; b <= 3; b++) {
+                const double t = b * BAR, c = click_at(st, t, SR), d = rms(t) - rms(t - BAR);
+                std::printf("seq melody form 10: section start bar %d - click %.2f (limit 4), level %+.2f dB (limit 1)\n", b, c, d);
+                assert(c <= 4 && std::fabs(d) <= 1 && rms(t) > -60);
+            } }
     }
 }
 int main(int argc, char **argv) {
