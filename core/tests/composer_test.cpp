@@ -1,6 +1,7 @@
 /* Composition step 1 (docs/superpowers/plans/2026-10-17-composition-1-foundation.md): the composer's core checks.
      python core/tests/run.py      (row C) */
 #include "../composer.hpp"
+#include "../form.hpp"
 #include "../fieldscape.h"
 #include "../tone.hpp"
 #include "../levels.hpp"
@@ -2021,7 +2022,79 @@ static void test_micro() {
     std::printf("C micro: +25 cents on the 3rd - %d of %d notes sharp (the 3rds only); a canon follower replays %d notes with their offsets (%d at +25), a heterophony double %d\n", sharp, sharp + plain, nc, ns, nh);
 }
 
+/* Sequencer form, Part 1 Task 2: core/form.hpp - sections, order, primes, the bar math, conditions, seeded draws */
+static form::Cfg form_cfg(const char *j) { form::Cfg c; Json x = Json::parse(j); form::form_of(x.get("form"), c); return c; }
+static bool same_sec(const form::Section &a, const form::Section &b) {
+    return a.bars == b.bars && a.density == b.density && a.pat == b.pat && a.dev_op == b.dev_op && a.dev_arg == b.dev_arg && a.dev_auto == b.dev_auto && a.scene == b.scene && a.glide == b.glide;
+}
+static void test_form() {
+    using namespace form;
+    { Cfg c; form_of(nullptr, c); assert(!c.present); }
+    { Cfg c = form_cfg(R"({"form":{}})");
+      assert(c.present && !c.on && c.seed == 1 && c.fill == 0 && c.vary == 0.5f && c.n == 1 && c.order[0] == A && !c.prime[0] && c.bars == 4);
+      for (int s = 0; s < NSEC; s++) assert(same_sec(c.sec[s], form::DEFAULTS[s])); }
+    /* the defaults: the spec's section table */
+    assert(form::DEFAULTS[A].bars == 4 && form::DEFAULTS[B].density == 1.3f && form::DEFAULTS[C].pat == 2 && form::DEFAULTS[F].bars == 1 && form::DEFAULTS[F].pat == PAT_PREV
+           && form::DEFAULTS[F].scene == SCENE_PREV && !form::DEFAULTS[F].dev_auto && form::DEFAULTS[X].density == 0.15f && form::DEFAULTS[X].pat == -1 && form::DEFAULTS[X].scene == 3
+           && form::DEFAULTS[X].glide == 1 && form::DEFAULTS[A].dev_auto && form::DEFAULTS[C].glide == 2 && form::DEFAULTS[C].density == 0.8f && form::DEFAULTS[F].density == 1.6f);
+    /* the spec's example, field for field */
+    { Cfg c = form_cfg(R"({"form":{"on":true,"seed":48213,"order":"A A B A' F C A B'","fill":8,"vary":0.5,
+        "sections":{"A":{"bars":4},"B":{"bars":4,"density":1.4,"pat":1,"scene":1,"dev":["seq",2]},"X":{"bars":2,"density":0.15}}}})");
+      assert(c.present && c.on && c.seed == 48213 && c.fill == 8 && c.vary == 0.5f && c.n == 8);
+      const uint8_t o[8] = { A, A, B, A, F, C, A, B }; const bool pr[8] = { 0, 0, 0, 1, 0, 0, 0, 1 };
+      for (int i = 0; i < 8; i++) assert(c.order[i] == o[i] && c.prime[i] == pr[i]);
+      assert(c.bars == 4 + 4 + 4 + 4 + 1 + 4 + 4 + 4);
+      assert(c.sec[B].bars == 4 && c.sec[B].density == 1.4f && c.sec[B].pat == 1 && c.sec[B].scene == 1 && !c.sec[B].dev_auto
+             && c.sec[B].dev_op == comp::OP_SEQ && c.sec[B].dev_arg == 2 && c.sec[B].glide == 2);
+      assert(c.sec[X].bars == 2 && c.sec[X].density == 0.15f && c.sec[X].pat == -1);
+      assert(same_sec(c.sec[A], form::DEFAULTS[A]) && same_sec(c.sec[C], form::DEFAULTS[C])); }
+    /* the bar math */
+    { Cfg c = form_cfg(R"({"form":{"on":true,"order":"A A B A' C"}})");
+      assert(c.n == 5 && c.bars == 20);
+      Pos p = at(c, 0); assert(p.idx == 0 && p.sec == A && !p.prime && p.bar_in == 0 && p.bars == 4 && p.start_bar == 0 && p.pass == 0 && p.to_change == 8 && p.prev_sec == C);
+      p = at(c, 4); assert(p.idx == 1 && p.sec == A && p.bar_in == 0 && p.start_bar == 4 && p.to_change == 4 && p.prev_sec == A);
+      p = at(c, 8); assert(p.idx == 2 && p.sec == B && p.start_bar == 8);
+      p = at(c, 12); assert(p.idx == 3 && p.sec == A && p.prime && p.prev_sec == B);
+      p = at(c, 16); assert(p.idx == 4 && p.sec == C && !p.fill);
+      p = at(c, 19); assert(p.sec == C && p.bar_in == 3 && p.to_change == 1);
+      p = at(c, 20); assert(p.idx == 0 && p.pass == 1 && p.start_bar == 20 && p.bar_in == 0);
+      p = at(c, 20 * 1000 + 13); assert(p.idx == 3 && p.pass == 1000 && p.bar_in == 1 && p.start_bar == 20 * 1000 + 12); }
+    { Cfg c = form_cfg(R"({"form":{"on":true,"order":"A F B","fill":8,"sections":{"A":{"bars":16}}}})");
+      assert(at(c, 7).fill && at(c, 15).fill && !at(c, 8).fill && !at(c, 0).fill && at(c, 16).fill && at(c, 16).sec == F && !at(c, 17).fill); }
+    { Cfg c = form_cfg(R"({"form":{"on":true,"order":"A F F X","sections":{"F":{"bars":3}}}})");
+      for (int b = 4; b < 10; b++) assert(at(c, b).fill && at(c, b).sec == F); assert(!at(c, 10).fill); }
+    { Cfg c = form_cfg(R"({"form":{"on":false,"order":"B C","fill":4}})");
+      Pos p = at(c, 1000); assert(p.idx == 0 && p.sec == A && p.start_bar == 0 && p.bar_in == 1000 && p.pass == 0 && !p.fill && at(c, 1003).fill && !at(c, 1004).fill); }
+    /* junk */
+    assert(form_cfg(R"({"form":{"order":"ZZZ"}})").n == 1 && form_cfg(R"({"form":{"order":"ZZZ"}})").order[0] == A);
+    assert(form_cfg(R"({"form":{"order":7}})").n == 1);
+    { std::string o; for (int i = 0; i < 300; i++) o += "B' "; Cfg c = form_cfg(("{\"form\":{\"order\":\"" + o + "\"}}").c_str());
+      assert(c.n == ORDER_MAX && c.order[15] == B && c.prime[15] && c.bars == 64); }
+    { Cfg c = form_cfg(R"({"form":{"order":"A·B  zz C\u2032","sections":{"A":{"bars":"x"},"B":{"bars":0},"C":{"bars":99,"density":-3,"pat":7,"scene":"q","glide":40,"dev":["nope",3]},"Q":{"bars":2}}}})");
+      assert(c.n == 3 && c.order[1] == B && c.order[2] == C && c.prime[2] && c.sec[A].bars == 4 && c.sec[B].bars == 1 && c.sec[C].bars == 16);
+      assert(c.sec[C].density == 0 && c.sec[C].pat == 2 && c.sec[C].scene == 2 && c.sec[C].glide == 16 && c.sec[C].dev_auto); }
+    { std::string s = R"({"form":{"order":"A A A A A A A A A A A A A A A A","sections":{"A":{"bars":16}}}})"; Cfg c = form_cfg(s.c_str());
+      assert(c.n == 16 && c.bars == FORM_BARS_MAX); }
+    assert(form_cfg(R"({"form":{"seed":-5}})").seed == 4294967291u && form_cfg(R"({"form":{"seed":1e300}})").seed <= 0xFFFFFFFFu && form_cfg(R"({"form":{"seed":"x"}})").seed == 1);
+    assert(form_cfg(R"({"form":{"fill":6,"vary":9}})").fill == 4 && form_cfg(R"({"form":{"fill":6,"vary":9}})").vary == 1 && form_cfg(R"({"form":{"fill":99}})").fill == 8);
+    /* conditions on the 8 loops of an occurrence */
+    const char *want[NCOND] = { "11111111", "10101010", "01010101", "10001000", "01000100", "00100010", "00010001", "", "", "10000000", "01111111", "00000001" };
+    for (int f = 0; f < 2; f++) for (int k = 0; k < NCOND; k++) for (int l = 0; l < 8; l++) {
+        bool w = k == C_FILL ? f : k == C_NOT_FILL ? !f : want[k][l] == '1';
+        assert(cond_ok(k, l, 8, f) == w); }
+    assert(cond_ok(99, 3, 8, false) && cond_ok(-1, 3, 8, false));
+    assert(!std::strcmp(COND_NAMES[C_1_2], "1:2") && !std::strcmp(COND_NAMES[C_NOT_FILL], "!fill") && !std::strcmp(COND_NAMES[C_LAST], "last"));
+    /* draws */
+    { double s = 0; for (int i = 0; i < 100000; i++) { double d = draw(48213, i / 16, L_PROB, i % 16); assert(d >= 0 && d < 1); s += d; }
+      assert(std::fabs(s / 100000 - 0.5) < 0.01);
+      assert(draw(7, 12, L_VARY, 3) == draw(7, 12, L_VARY, 3) && draw(7, 12, L_VARY, 3) != draw(8, 12, L_VARY, 3));
+      Stream a{ 7, 12, L_MUT }, b{ 7, 12, L_MUT }; double x[8];
+      for (double &v : x) v = a(); for (double v : x) assert(v == b()); assert(x[0] != x[1] && x[0] == draw(7, 12, L_MUT, 0)); }
+    std::printf("form ok: sections, order, primes, bar math, conditions, seeded draws\n");
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && !std::strcmp(argv[1], "form")) { test_form(); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "walk")) { test_walk(); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "tp")) { test_tintinnabuli(); test_pointillist(); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "final")) { test_empty_motif(); test_melody_gain_chain(); return 0; }
@@ -2038,6 +2111,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !std::strcmp(argv[1], "cost")) { test_cost(); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "rel")) { test_relation_levels(); test_relation_read(); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "read")) { test_gain_memo(); test_gain_lengths(); test_patch_read_cost(); return 0; }
+    test_form();
     test_repeat_hash();
     test_ornaments();
     test_glides();
