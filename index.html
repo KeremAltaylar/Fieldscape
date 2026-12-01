@@ -1785,6 +1785,7 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
 <link rel="stylesheet" href="web/listener.css">
 <link rel="stylesheet" href="web/compose.css">
 <link rel="stylesheet" href="web/fx.css">
+<link rel="stylesheet" href="web/seq.css">
 </head>
 <body>
 
@@ -6062,19 +6063,91 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
     var mi = Math.round(69 + 12 * Math.log2(hz / 440));
     return ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"][((mi % 12) + 12) % 12] + (Math.floor(mi / 12) - 1);
   }
+  /* seq 1 (design/seq/melody-mock.html, Kerem approved 2026-12-01): the form strip (web/seq.js) and, in the Line column, the
+     patterns A B C with their lengths, the pages, a step's probability and condition, the chain, the phrase rules and Generate.
+     The desk only (Decision 4: a phone keeps today's panel). Old controls store as today; a new one makes the form
+     (FsSeqModel.ensureForm) and every write is stored through FsSeqModel.clean (A-2: an old point never silently gains a form). */
+  var melUi = { id: null, tab: 0, page: 0, chain: -1, sec: { open: -1 } }, melUndo = null, melTickFn = null, melPopCell = null;
+  function melSeqDesk() { return !!window.FsSeq && !soundTabbed(); }
+  /* what clean says to store, written back into the same objects, so the panel's references stay good */
+  function seqCleanIn(r) {
+    var c = FsSeqModel.clean(r, "melody"), m = r.melody, k;
+    for (k in r) { delete r[k]; }
+    Object.assign(r, c);
+    if (m && c.melody) { for (k in m) { delete m[k]; } Object.assign(m, c.melody); r.melody = m; }
+  }
+  /* pattern 0 is A (the melody's own len and steps), 1 and 2 are B and C (pats); a missing one plays A, a junk one rests */
+  function melPat(m, tab) {
+    if (!tab) { return m; }
+    var p = Array.isArray(m.pats) ? m.pats[tab - 1] : undefined;
+    return p === undefined ? m : p && typeof p === "object" && !Array.isArray(p) ? p : {};
+  }
+  function melPatW(m, tab) {
+    if (!tab) { return m; }
+    if (!Array.isArray(m.pats)) { m.pats = []; }
+    while (m.pats.length < tab) { m.pats.push({ len: melLen(m), steps: JSON.parse(JSON.stringify(m.steps || [])) }); }   /* B = C = A until edited */
+    if (!m.pats[tab - 1] || typeof m.pats[tab - 1] !== "object" || Array.isArray(m.pats[tab - 1])) { m.pats[tab - 1] = {}; }
+    return m.pats[tab - 1];
+  }
+  function melLen(P) { var n = Math.trunc(+P.len); return n >= 1 ? Math.min(64, n) : 16; }
+  function melStep(P, i) { var s = Array.isArray(P.steps) ? P.steps[i] : null; return Array.isArray(s) ? s : [-1, 0, 0, 0]; }
+  function melStepW(P, i) {
+    if (!Array.isArray(P.steps)) { P.steps = []; }
+    while (P.steps.length <= i) { P.steps.push([-1, 0, 0, 0]); }
+    if (!Array.isArray(P.steps[i])) { P.steps[i] = [-1, 0, 0, 0]; }
+    return P.steps[i];
+  }
+  var MEL_COND_SHORT = ["always", "1:2", "2:2", "1:4", "2:4", "3:4", "4:4", "fill", "no fill", "first", "not 1st", "last"];
+  var MEL_COND_SAY = ["", "on the 1st of every 2 loops", "on the 2nd of every 2 loops", "on the 1st of every 4 loops", "on the 2nd of every 4 loops",
+    "on the 3rd of every 4 loops", "on the 4th of every 4 loops", "in a fill", "when it is not a fill", "on a section's first loop",
+    "after a section's first loop", "on a section's last loop"];
+  /* the panel again, after a click that changed what it shows; the focus goes back to the control that had it */
+  function melAgain() {
+    var a = document.activeElement, fk = a && a.dataset ? a.dataset.fk : null;
+    renderRhythmPanel();
+    if (fk) { var e = document.querySelector('#rp-body [data-fk="' + fk + '"]'); if (e) { e.focus(); } }
+  }
+  /* one Ctrl+Z undoes a generation (as the composing dock's Generate) */
+  document.addEventListener("keydown", function (e) {
+    if (!melUndo || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "z") { return; }
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || $("#rhythmpanel").hidden || selected !== melUndo.id) { return; }
+    if (window.FsComposeDock && FsComposeDock.isOpen()) { return; }
+    var f = feature(selected); if (!f) { return; }
+    e.preventDefault();
+    f.properties.rhythm = JSON.parse(melUndo.json); melUndo = null;
+    claimEdit(f); save(); melAgain(); toast("The phrase before it is back");
+  });
   function renderMelodyPanel(f, r, body, commitQ) {
-    var point = pointColumn(f, soundOf(f), commitQ);
+    var point = pointColumn(f, soundOf(f), commitQ), desk = melSeqDesk(), id = f.properties.id;
+    if (melUi.id !== id) { melUi = { id: id, tab: 0, page: 0, chain: -1, sec: { open: -1 } }; }
+    melTickFn = null;
+    var commitNew = function (fn) { FsSeqModel.ensureForm(r); fn(); seqCleanIn(r); claimEdit(f); save(); };
+    var live = function () {
+      return core && core.on && core.watch === id && core.form && core.live && performance.now() - core.live.t < 1000 ? core.form : null;
+    };
+    var strip = null;
+    var addStrip = function () {
+      strip = FsSeq.formStrip(body, { kind: "melody", state: melUi.sec,
+        get: function () { return r.form; },
+        set: function (fn, quiet) { commitNew(function () { fn(r.form); }); if (!quiet) { melAgain(); } },
+        live: live, sound: function () { return !!(core && core.on); }, tempo: function () { return pacer ? pacer.patch.tempo : 72; },
+        offText: "Form off — one section, endless · pattern A loops with its chain" });
+    };
     if (!f.properties.has_audio) {
+      if (desk) { addStrip(); melTickFn = strip.tick; }
       soundColumns(body, "melody", [
         { title: "Point", nodes: point },
-        { title: "Melody", span: 3, nodes: [soundEmpty("No recording attached yet.",
+        { title: "Melody", span: 3, nodes: [soundEmpty("No recording attached yet.", desk ?
+          "This point is set to Melody. Attach one recording on its card, and its slices appear here: a line of up to 64 steps plays " +
+          "them on the chords of the route, in tempo, in the form above. The same file works as a Stretch or Grains if you change your mind." :
           "This point is set to Melody. Attach one recording on its card, and its slices appear here: a 16-step line plays them " +
           "on the chords of the route, in tempo. The same file works as a Stretch or Grains if you change your mind.")] }
       ], 4);
+      if (strip) { strip.reopen(); strip.tick(); }
       return;
     }
     var m = melodyOf(r);
-    var commitR = function () { claimEdit(f); save(); };
+    var commitR = function () { seqCleanIn(r); claimEdit(f); save(); };
     var waiting = !m.slices.length && !m.failed;
     ensureSlices(f, false);   /* none yet, or the recording changed since they were found */
 
@@ -6089,66 +6162,134 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
     wave.title = "The recording, its slices numbered; a slice lights as it plays.";
     body.appendChild(wave);
     if (soundTabbed() && innerHeight < 500) { wave.classList.add("short"); whead.hidden = true; }
+    if (desk) { wave.classList.add("short-for-strip"); addStrip(); }   /* the recording gives the strip its height back */
 
+    var tab = desk ? melUi.tab : 0, P = melPat(m, tab), plen = melLen(P);
+    var page = desk ? Math.max(0, Math.min(melUi.page, Math.floor((plen - 1) / 16))) : 0;
     var line = [ppHeading("The line", "A note is a lit cell at its chord degree; under it, the slice that plays it and its octave")];
     line.push(buildRhythmRow({ k: "on", label: "melody", toggle: true }, r, commitR));
     line.push(buildRhythmRow(RHYTHM_FIELDS[2], r, commitR));
+    if (desk) {
+      var ph = document.createElement("div"); ph.className = "melpat";
+      ph.appendChild(FsSeq.seg([[0, "A"], [1, "B"], [2, "C"]], tab, function (v) { melUi.tab = v; melUi.page = 0; melAgain(); }, { label: "pattern edited", fk: "pat" }));
+      var lab = document.createElement("span"); lab.className = "lab"; lab.textContent = "steps"; ph.appendChild(lab);
+      ph.appendChild(FsSeq.stepper(plen, 1, 64, function (v) { commitNew(function () { melPatW(m, tab).len = v; }); melAgain(); }, { label: "steps", fk: "len" }));
+      ph.title = "The pattern you edit (A, B or C: the sections choose which plays) and its length, 1 to 64 steps";
+      line.push(ph);
+      line.push(FsSeq.pager(plen, page, function (v) { melUi.page = v; melAgain(); }));
+    }
     var wrap = document.createElement("div"); wrap.className = "melwrap";
     var grid = document.createElement("div"); grid.className = "melgrid";
-    var pop = document.createElement("div"); pop.className = "melpop"; pop.hidden = true;
+    var pop = document.createElement("div"); pop.className = "melpop" + (desk ? " wide" : ""); pop.hidden = true;
     wrap.appendChild(grid); wrap.appendChild(pop);
     line.push(wrap);
-    var drawGrid, openPop;
+    /* a step's edit: an old one (pattern A, steps 1-16, slice/octave/accent/degree) as today; anything else is new */
+    var writeStep = function (i, fn, nw) {
+      if (nw || tab > 0 || i >= 16) { commitNew(function () { fn(melStepW(melPatW(m, tab), i)); }); }
+      else { fn(melStepW(m, i)); commitR(); }
+    };
+    var cellAt = function (d, i) { return grid.querySelector('.mc[data-d="' + d + '"][data-i="' + i + '"]'); };
+    var drawGrid, openPop, nowCol = -2;
     drawGrid = function () {
+      P = melPat(m, tab); nowCol = -2;
       grid.textContent = "";
       var label = function (t) { var k = document.createElement("span"); k.className = "mk"; k.textContent = t; grid.appendChild(k); };
       for (var d = 4; d >= 0; d--) {
         label(MEL_DEG[d]);
-        for (var i = 0; i < 16; i++) {
+        for (var k = 0; k < 16; k++) {
           (function (d, i) {
-            var st = m.steps[i], on = st[0] === d;
+            var st = melStep(P, i), on = st[0] === d, past = i >= plen, pr = typeof st[4] === "number" ? st[4] : 100, cd = st[5] | 0;
             var b = document.createElement("button"); b.type = "button";
-            b.className = "mc" + (i % 4 === 0 ? " beat" : "") + (on ? " on" : "") + (on && st[3] ? " acc" : "");
-            b.setAttribute("aria-label", "step " + (i + 1) + ", " + MEL_DEG[d] + (on ? ", slice " + (st[1] + 1) : ""));
+            b.className = "mc" + (i % 4 === 0 ? " beat" : "") + (on ? (pr < 100 ? " half" : " on") : "") + (on && st[3] ? " acc" : "") + (on && cd ? " cond" : "") + (past ? " past" : "");
+            b.dataset.d = d; b.dataset.i = i; b.dataset.fk = "mc:" + d + ":" + i;
+            b.setAttribute("aria-label", "step " + (i + 1) + ", " + MEL_DEG[d] + (on ? ", slice " + (st[1] + 1) + (pr < 100 ? ", plays " + pr + " %" : "") + (cd ? ", " + MEL_COND_SHORT[cd] : "") : ""));
             b.setAttribute("aria-pressed", String(on));
+            if (past) { b.disabled = true; b.title = "past the pattern's " + plen + " steps"; }
             b.addEventListener("click", function (ev) {
               if (on) { openPop(i, ev.currentTarget); return; }
-              st[0] = d; pop.hidden = true; commitR(); drawGrid();
+              writeStep(i, function (s) { s[0] = d; });
+              pop.hidden = true; drawGrid(); var c = cellAt(d, i); if (c) { c.focus(); }
             });
             grid.appendChild(b);
-          })(d, i);
+          })(d, page * 16 + k);
         }
       }
       label("slice");
-      m.steps.forEach(function (st) { var c = document.createElement("span"); c.className = "ms" + (st[0] < 0 ? " off" : ""); c.textContent = st[0] < 0 ? "·" : String(st[1] + 1); grid.appendChild(c); });
+      for (var j = 0; j < 16; j++) { var s = melStep(P, page * 16 + j), c = document.createElement("span"), ps = page * 16 + j >= plen; c.className = "ms" + (s[0] < 0 ? " off" : "") + (ps ? " past" : ""); c.textContent = ps ? "" : s[0] < 0 ? "·" : String(s[1] + 1); grid.appendChild(c); }
       label("oct");
-      m.steps.forEach(function (st) { var c = document.createElement("span"); c.className = "mo"; c.textContent = st[0] < 0 || !st[2] ? "" : st[2] > 0 ? "+1" : "−1"; grid.appendChild(c); });
+      for (j = 0; j < 16; j++) { s = melStep(P, page * 16 + j); c = document.createElement("span"); c.className = "mo" + (page * 16 + j >= plen ? " past" : ""); c.textContent = s[0] < 0 || !s[2] ? "" : s[2] > 0 ? "+1" : "−1"; grid.appendChild(c); }
     };
+    /* keyboard: arrows move between cells (Tab reaches each), Enter opens or places, Delete makes the step a rest */
+    grid.addEventListener("keydown", function (e) {
+      var b = e.target.closest ? e.target.closest(".mc") : null; if (!b) { return; }
+      var d = +b.dataset.d, i = +b.dataset.i, nd = d, ni = i;
+      if (e.key === "ArrowUp") { nd = Math.min(4, d + 1); } else if (e.key === "ArrowDown") { nd = Math.max(0, d - 1); }
+      else if (e.key === "ArrowLeft") { ni = Math.max(page * 16, i - 1); } else if (e.key === "ArrowRight") { ni = Math.min(page * 16 + 15, i + 1); }
+      else if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault(); e.stopPropagation();   /* the page's Delete would remove the point */
+        if (melStep(P, i)[0] >= 0) { writeStep(i, function (s) { s[0] = -1; }); pop.hidden = true; drawGrid(); var c0 = cellAt(d, i); if (c0) { c0.focus(); } }
+        return;
+      } else { return; }
+      e.preventDefault();
+      var n = cellAt(nd, ni); if (n && !n.disabled) { n.focus(); }
+    });
     openPop = function (i, at) {
-      var st = m.steps[i], ns = Math.max(1, m.slices.length);
+      P = melPat(m, tab);
+      var st = melStep(P, i), ns = Math.max(1, m.slices.length), pr = typeof st[4] === "number" ? st[4] : 100, cd = st[5] | 0;
       pop.textContent = "";
       var h = document.createElement("h4"); h.textContent = "Step " + (i + 1) + " · the " + MEL_DEG[st[0]]; pop.appendChild(h);
-      var seg = function (items, cur, set) {
-        var g = document.createElement("div"); g.className = "melseg"; g.style.setProperty("--n", Math.min(4, items.length));
+      var again = function () { drawGrid(); var d1 = melStep(melPat(m, tab), i)[0]; if (d1 >= 0) { openPop(i, cellAt(d1, i)); } else { pop.hidden = true; } };
+      var seg = function (items, cur, set, nw, n) {
+        var g = document.createElement("div"); g.className = "melseg"; g.style.setProperty("--n", n || Math.min(4, items.length));
         items.forEach(function (it) {
           var b = document.createElement("button"); b.type = "button"; b.textContent = it[1]; b.setAttribute("aria-pressed", String(it[0] === cur));
-          b.addEventListener("click", function () { set(it[0]); commitR(); drawGrid(); openPop(i, grid.children[1 + (4 - st[0]) * 17 + i]); });
+          b.addEventListener("click", function () { writeStep(i, function (s) { set(s, it[0]); }, nw); again(); });
           g.appendChild(b);
         });
-        pop.appendChild(g);
+        return g;
       };
+      var row = function (label, node) { var d = document.createElement("div"); d.className = "melpl"; var s = document.createElement("span"); s.textContent = label; d.appendChild(s); d.appendChild(node); return d; };
+      var pc = function (s, p, c) { s.length = 4; s.push(p, c); };   /* clean drops p 100 and c 0 */
       var sl = []; for (var k = 0; k < ns; k++) { sl.push([k, String(k + 1)]); }
-      seg(sl, st[1], function (v) { st[1] = v; });
-      seg([[-1, "−1 oct"], [0, "0"], [1, "+1 oct"]], st[2], function (v) { st[2] = v; });
-      seg([[0, "accent off"], [1, "accent"]], st[3] ? 1 : 0, function (v) { st[3] = v; });
+      if (desk) {
+        var two = document.createElement("div"); two.className = "meltwo";
+        two.appendChild(row("slice", seg(sl, st[1], function (s, v) { s[1] = v; }, false, 4)));
+        var stack = document.createElement("div"); stack.className = "melstack";
+        stack.appendChild(row("octave", seg([[-1, "−1"], [0, "0"], [1, "+1"]], st[2], function (s, v) { s[2] = v; })));
+        stack.appendChild(row("accent", seg([[0, "off"], [1, "on"]], st[3] ? 1 : 0, function (s, v) { s[3] = v; })));
+        two.appendChild(stack); pop.appendChild(two);
+        pop.appendChild(row("plays", seg([[25, "25 %"], [50, "50 %"], [75, "75 %"], [100, "100 %"]], pr, function (s, v) { pc(s, v, cd); }, true)));
+        pop.appendChild(row("on loops", seg(MEL_COND_SHORT.map(function (t, j) { return [j, t]; }), cd, function (s, v) { pc(s, pr, v); }, true, 4)));
+        var say = document.createElement("p"); say.className = "melsay";
+        say.textContent = "Plays " + (pr >= 100 ? "every time" : pr === 50 ? "half the time" : pr + " % of the time") + (cd ? ", and only " + MEL_COND_SAY[cd] : "") + ".";
+        pop.appendChild(say);
+      } else {
+        pop.appendChild(seg(sl, st[1], function (s, v) { s[1] = v; }));
+        pop.appendChild(seg([[-1, "−1 oct"], [0, "0"], [1, "+1 oct"]], st[2], function (s, v) { s[2] = v; }));
+        pop.appendChild(seg([[0, "accent off"], [1, "accent"]], st[3] ? 1 : 0, function (s, v) { s[3] = v; }));
+      }
       var rest = document.createElement("button"); rest.type = "button"; rest.className = "ghost"; rest.textContent = "Make it a rest";
-      rest.addEventListener("click", function () { st[0] = -1; commitR(); pop.hidden = true; drawGrid(); });
+      rest.addEventListener("click", function () { writeStep(i, function (s) { s[0] = -1; }); pop.hidden = true; drawGrid(); });
       pop.appendChild(rest);
-      var wb = wrap.getBoundingClientRect(), cb = at.getBoundingClientRect();
-      pop.style.left = Math.max(0, Math.min(wb.width - 220, cb.left - wb.left - 100)) + "px";
-      pop.style.top = (cb.bottom - wb.top + 6) + "px";
       pop.hidden = false;
+      if (!at) { return; }
+      var wb = wrap.getBoundingClientRect(), cb = at.getBoundingClientRect();
+      if (desk) {   /* under the cell, inside the panel (it overlays the columns beside it); over it when there is no room */
+        var bb = body.getBoundingClientRect(), pw = pop.offsetWidth, phh = pop.offsetHeight, mid = cb.left + cb.width / 2;
+        var left = Math.max(bb.left + 8, Math.min(bb.right - pw - 8, mid - pw / 2)), top = cb.bottom + 8;
+        pop.classList.toggle("up", top + phh > bb.bottom - 8);
+        if (top + phh > bb.bottom - 8) { top = cb.top - phh - 8; }
+        pop.style.left = (left - wb.left) + "px"; pop.style.top = (top - wb.top) + "px"; pop.style.setProperty("--tip", (mid - left) + "px");
+      } else {
+        pop.style.left = Math.max(0, Math.min(wb.width - 220, cb.left - wb.left - 100)) + "px";
+        pop.style.top = (cb.bottom - wb.top + 6) + "px";
+      }
+      melPopCell = at;
     };
+    pop.addEventListener("keydown", function (e) {
+      e.stopPropagation();   /* the page's Escape would deselect the point, its Delete remove it */
+      if (e.key === "Escape") { e.preventDefault(); pop.hidden = true; if (melPopCell && melPopCell.isConnected) { melPopCell.focus(); } }
+    });
     /* one listener for the panel's life: the last render's popover is the one it closes */
     melPop = pop; melGrid = grid;
     if (!melPopListen) {
@@ -6156,16 +6297,128 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
       document.addEventListener("pointerdown", function (ev) {
         if (melPop && melPop.isConnected && !melPop.hidden && !melPop.contains(ev.target) && !melGrid.contains(ev.target)) { melPop.hidden = true; }
       }, true);
+      /* Escape with the focus on a cell (Enter opened its popover): the popover closes, the point stays selected */
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && melPop && melPop.isConnected && !melPop.hidden) { ev.stopImmediatePropagation(); ev.preventDefault(); melPop.hidden = true; if (melPopCell && melPopCell.isConnected) { melPopCell.focus(); } }
+      }, true);
     }
     drawGrid();
-    var hint = document.createElement("p"); hint.className = "hint";
-    hint.textContent = "Click a cell to place that step's note; click a lit cell for its slice, octave and accent.";
-    line.push(hint);
-    var gen = document.createElement("button"); gen.type = "button"; gen.className = "ghost"; gen.textContent = "Generate a line";
-    gen.title = "A walk over the chord's tones, two notes in three";
-    gen.addEventListener("click", function () { generateLine(m); commitR(); pop.hidden = true; drawGrid(); toast("A new line"); });
-    var acts = document.createElement("div"); acts.className = "ppactions"; acts.style.marginTop = "var(--s-2)"; acts.appendChild(gen);
-    line.push(acts);
+    if (desk) {
+      /* the chain: loop k of the pattern inside a section plays chain[k mod n] */
+      var ch = Array.isArray(m.chain) && m.chain.length ? m.chain : [["repeat", 0]];
+      var crow = document.createElement("div"); crow.className = "melchain";
+      crow.title = "Loop 1 of a pattern inside a section plays op 1, loop 2 op 2, and so on round";
+      var clab = document.createElement("span"); clab.className = "lab"; clab.textContent = "chain"; crow.appendChild(clab);
+      var setChain = function (c) { commitNew(function () { m.chain = c; }); melAgain(); };
+      var chainPop = function (k, anchor) {
+        var x = ch[k], rg = FsSeq.opRange(x[0]);
+        melUi.chain = k;
+        FsSeq.openPop(anchor, crow, function (p) {
+          var h = document.createElement("h4"); h.textContent = "Loop " + (k + 1) + " of " + ch.length; p.appendChild(h);
+          var put = function (op, arg) { var c = JSON.parse(JSON.stringify(ch)); c[k] = [op, arg]; setChain(c); };
+          var r1 = document.createElement("div"); r1.className = "seq-pl";
+          var s1 = document.createElement("span"); s1.textContent = "plays it"; r1.appendChild(s1);
+          r1.appendChild(FsSeq.seg(FsSeq.DEV_OPS.map(function (o) { return [o.id, o.id]; }), x[0], function (op) { put(op, FsSeq.opDefault(op)); }, { n: 4, label: "op", fk: "cop" }));
+          p.appendChild(r1);
+          var r2 = document.createElement("div"); r2.className = "seq-pl";
+          var s2 = document.createElement("span"); s2.textContent = "by"; r2.appendChild(s2);
+          var sp = document.createElement("span"); sp.appendChild(FsSeq.stepper(x[1], rg ? rg[0] : 0, rg ? rg[1] : 0, function (v) { put(x[0], v); }, { label: "by", off: !rg, fk: "carg" }));
+          r2.appendChild(sp); p.appendChild(r2);
+          var say = document.createElement("p"); say.className = "seq-say"; say.textContent = "Loop " + (k + 1) + " plays the pattern " + FsSeq.OP_SAY[x[0]] + "."; p.appendChild(say);
+          var rm = document.createElement("button"); rm.type = "button"; rm.className = "seq-rest"; rm.textContent = "Remove from the chain"; rm.disabled = ch.length < 2; rm.dataset.fk = "crm";
+          rm.addEventListener("click", function () { melUi.chain = -1; setChain(ch.filter(function (y, j) { return j !== k; })); });
+          p.appendChild(rm);
+        }, function () { melUi.chain = -1; });
+      };
+      var cchips = ch.map(function (x, k) {
+        var b = document.createElement("button"); b.type = "button"; b.className = "melcc"; b.dataset.fk = "cc:" + k;
+        var sup = document.createElement("sup"); sup.textContent = String(k + 1); b.appendChild(sup); b.appendChild(document.createTextNode(FsSeq.opName(x[0], x[1])));
+        b.setAttribute("aria-label", "loop " + (k + 1) + ": " + FsSeq.opName(x[0], x[1]));
+        b.addEventListener("click", function () { if (FsSeq.isOpen() && melUi.chain === k) { FsSeq.closePop(false); return; } chainPop(k, b); });
+        b.addEventListener("keydown", function (e) {   /* Delete removes the op (never the point, as the page's Delete would) */
+          if (e.key !== "Delete" && e.key !== "Backspace") { return; }
+          e.preventDefault(); e.stopPropagation();
+          if (ch.length > 1) { melUi.chain = -1; setChain(ch.filter(function (y, j) { return j !== k; })); }
+        });
+        crow.appendChild(b); return b;
+      });
+      if (ch.length < FsSeqModel.LIMITS.chain) {
+        var cadd = document.createElement("button"); cadd.type = "button"; cadd.className = "melcc add"; cadd.textContent = "+"; cadd.dataset.fk = "cc:add";
+        cadd.setAttribute("aria-label", "Add an op to the chain"); cadd.title = "Add an op: repeat · seq ±N · invert · retro · augment · diminish · fragment N · rotate ±N";
+        cadd.addEventListener("click", function () { melUi.chain = ch.length; setChain(JSON.parse(JSON.stringify(ch)).concat([["repeat", 0]])); });
+        crow.appendChild(cadd);
+      }
+      line.push(crow);
+      /* the phrase rules */
+      var cv = { cadence: m.cadence || "off" }, bv = { breath: m.breath || 0 };
+      line.push(buildRhythmRow({ k: "cadence", label: "cadence", options: function () { return FsSeqModel.CADENCES.slice(); },
+        hint: "where a section's last note lands - auto: the root before an A and at the form's end, the 5th elsewhere" }, cv,
+        function () { commitNew(function () { m.cadence = cv.cadence; }); }));
+      line.push(buildRhythmRow({ k: "breath", label: "breath", min: 0, max: 4, step: 1, def: 0, fmt: function (v) { return v + (v === 1 ? " step" : " steps"); },
+        hint: "the last steps of each section rest" }, bv, function () { commitNew(function () { m.breath = bv.breath; }); }));
+      /* Generate: A, B (answering A) and C, the chain and the cadence from a seed; Keep keeps it, a kept chip recalls it */
+      var generate = function (seed) {
+        var ph2 = FsSeqModel.generatePhrase(seed, { slices: Math.max(1, m.slices.length), len: melLen(m) });
+        melUndo = { id: id, json: JSON.stringify(r) };
+        commitNew(function () { m.steps = ph2.A.steps; m.len = ph2.A.len; m.pats = [ph2.B, ph2.C]; m.chain = ph2.chain; m.cadence = ph2.cadence; m.seed = seed; });
+        pop.hidden = true; melUi.chain = -1;
+        toast("A new phrase · seed " + seed + " · Ctrl Z undoes it");
+        melAgain();
+      };
+      var gen = document.createElement("div"); gen.className = "melgen";
+      var sf = document.createElement("label"); sf.className = "melseed"; sf.title = "Type a seed and press Enter, or press Generate for a new one";
+      var sfl = document.createElement("span"); sfl.textContent = "seed"; sf.appendChild(sfl);
+      var si = document.createElement("input"); si.type = "text"; si.inputMode = "numeric"; si.placeholder = "none yet"; si.dataset.fk = "seed";
+      si.value = typeof m.seed === "number" ? String(m.seed) : "";
+      si.addEventListener("keydown", function (e) {
+        if (e.key !== "Enter") { return; }
+        e.preventDefault(); var v = Math.trunc(+si.value);
+        if (si.value.trim() !== "" && isFinite(v) && v >= 0) { generate(v % 4294967296); }
+      });
+      sf.appendChild(si); gen.appendChild(sf);
+      var gb = document.createElement("button"); gb.type = "button"; gb.textContent = "Generate"; gb.dataset.fk = "gen";
+      gb.title = "Write A, B and C, the chain and the cadence from a new seed · Ctrl+Z undoes";
+      gb.addEventListener("click", function () { generate(1 + Math.floor(Math.random() * 99999));   /* five digits: a seed to read, type and keep */ });
+      var kept = Array.isArray(m.kept) ? m.kept : [];
+      var kb = document.createElement("button"); kb.type = "button"; kb.textContent = "Keep"; kb.dataset.fk = "keep"; kb.title = "Keep this seed (up to 8)";
+      kb.disabled = typeof m.seed !== "number" || kept.indexOf(m.seed) >= 0;
+      kb.addEventListener("click", function () { commitNew(function () { m.kept = kept.concat([m.seed]).slice(-8); }); melAgain(); });
+      gen.appendChild(gb); gen.appendChild(kb); line.push(gen);
+      var krow = document.createElement("div"); krow.className = "melkept";
+      var klab = document.createElement("span"); klab.className = "lab"; klab.textContent = "kept"; krow.appendChild(klab);
+      if (!kept.length) { var none = document.createElement("span"); none.className = "none"; none.textContent = "none yet"; krow.appendChild(none); }
+      kept.forEach(function (sd, k) {
+        var b = document.createElement("button"); b.type = "button"; b.className = "melcc"; b.textContent = String(sd); b.dataset.fk = "kept:" + k;
+        b.setAttribute("aria-pressed", String(sd === m.seed)); b.title = "Recall this phrase";
+        b.addEventListener("click", function () { generate(sd); });
+        krow.appendChild(b);
+      });
+      line.push(krow);
+      /* the step playing (the engine's form position), lit in its column when the pattern playing is the one shown */
+      melTickFn = function () {
+        if (!grid.isConnected) { return; }
+        if (strip) { strip.tick(); }
+        var lv = live(), at = -1;
+        if (lv && lv[3] >= 0) {
+          var c = FsSeqModel.formOf(r.form), sx = c.order[lv[0]], pt = sx === undefined ? -1 : c.sec[sx].pat;
+          for (var q = 1; pt === FsSeqModel.PAT_PREV && q <= c.n; q++) { var y = c.order[(lv[0] + c.n - q) % c.n]; if (y !== 3) { pt = c.sec[y].pat; } }   /* F: the section before */
+          if (pt === tab) { at = lv[3]; }
+        }
+        if (at === nowCol) { return; }
+        nowCol = at;
+        [].forEach.call(grid.querySelectorAll(".mc.now, .mc.col-now"), function (b) { b.classList.remove("now", "col-now"); });
+        [].forEach.call(grid.querySelectorAll('.mc[data-i="' + at + '"]'), function (b) { b.classList.add(b.classList.contains("on") || b.classList.contains("half") ? "now" : "col-now"); });
+      };
+    } else {
+      var hint = document.createElement("p"); hint.className = "hint";
+      hint.textContent = "Click a cell to place that step's note; click a lit cell for its slice, octave and accent.";
+      line.push(hint);
+      var gen1 = document.createElement("button"); gen1.type = "button"; gen1.className = "ghost"; gen1.textContent = "Generate a line";
+      gen1.title = "A walk over the chord's tones, two notes in three";
+      gen1.addEventListener("click", function () { generateLine(m); commitR(); pop.hidden = true; drawGrid(); toast("A new line"); });
+      var acts = document.createElement("div"); acts.className = "ppactions"; acts.style.marginTop = "var(--s-2)"; acts.appendChild(gen1);
+      line.push(acts);
+    }
 
     var slices = [ppHeading("The slices", "Found at the recording's onsets; each heard at its own pitch")];
     var again = null;
@@ -6205,6 +6458,8 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
       { title: "Slices", nodes: slices },
       { title: "Note", nodes: noteCol, split: 6 }
     ]);
+    if (strip) { strip.reopen(); }
+    if (desk && melUi.chain >= 0 && cchips[melUi.chain]) { chainPop(melUi.chain, cchips[melUi.chain]); }
     grainWaveStart();
   }
   /* The recording with its slices, and the slice playing lit (the core's marks: where each note read, for how long) */
@@ -6409,7 +6664,7 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
     gwRAF = requestAnimationFrame(grainWaveTick);
     if (document.hidden) { return; }
     var mw = document.querySelector("#rp-body .melwave"), mf = feature(selected);
-    if (mw) { if (mf) { melodyWaveDraw(mw, mf); } return; }
+    if (mw) { if (mf) { melodyWaveDraw(mw, mf); } if (melTickFn) { melTickFn(); } return; }
     grainWaveDraw();
   }
   function grainWaveStart() {
@@ -9176,6 +9431,7 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
       if (m.chord.step !== harmony.chord) { harmony.chord = m.chord.step; drawProgSegments(); }
       core.live = m;
       window.__fa.coreLive = m;
+      core.form = m.form || null; window.__fa.coreForm = core.form;   /* seq 1: the watched point's form position (the strip's lit chip) */
       if (m.roles) { core.roles = m.roles; labLiveUpdate(m.roles); }       /* 3c.1 F4: each role's notes and level */
       if (m.point && core.on) {   /* 8a: the open point's level and its recent grains (not during the fade after Stop: review I1) */
         var gr = []; for (var gi = 0; gi < m.point[1]; gi++) { gr.push({ age: m.point[2 + 3 * gi], pos: m.point[3 + 3 * gi], len: m.point[4 + 3 * gi] }); }
@@ -15940,6 +16196,8 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
 <script src="web/listener.js"></script>
 <script src="web/fx-model.js"></script>
 <script src="web/fx.js"></script>
+<script src="web/seq-model.js"></script>
+<script src="web/seq.js"></script>
 <script src="web/knobs.js"></script>
 <script src="web/patch.js"></script>
 <!-- Machinery, not a control. Android Chrome keeps a backgrounded page's audio alive only while

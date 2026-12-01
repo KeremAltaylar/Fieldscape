@@ -85,9 +85,19 @@ try {
   const st1 = JSON.parse(await ev(`JSON.stringify(__fa.features().filter(function (f) { return f.properties.id === ${JSON.stringify(id)}; })[0].properties.rhythm.melody.steps[1])`));
   check("clicking a cell puts that step's note on that degree (the 7th)", st1[0] === 3, st1);
   await ev("document.querySelectorAll('#rp-body .melgrid .mc')[1 * 16 + 1].click(), 0"); await sleep(400);
-  check("clicking a lit cell opens its slice / octave / accent", await ev("!document.querySelector('#rp-body .melpop').hidden && document.querySelectorAll('#rp-body .melpop .melseg').length === 3"), null);
-  await ev("[].filter.call(document.querySelectorAll('#rp-body .melpop button'), function (b) { return b.textContent === '+1 oct'; })[0].click(), 0"); await sleep(300);
+  check("clicking a lit cell opens its slice / octave / accent / plays / on loops", await ev("!document.querySelector('#rp-body .melpop').hidden && document.querySelectorAll('#rp-body .melpop .melseg').length === 5"), null);
+  await ev("[].filter.call(document.querySelectorAll('#rp-body .melpop button'), function (b) { return b.textContent === '+1'; })[0].click(), 0"); await sleep(300);
   check("the octave is set", await ev(`__fa.features().filter(function (f) { return f.properties.id === ${JSON.stringify(id)}; })[0].properties.rhythm.melody.steps[1][2]`) === 1, null);
+  /* A-2: old controls (gate, vary, a cell, a step's slice/octave) never write the form or a new key */
+  const R = async () => JSON.parse(await ev(`JSON.stringify(__fa.features().filter(function (f) { return f.properties.id === ${JSON.stringify(id)}; })[0].properties.rhythm)`));
+  const NEW = ["len", "pats", "chain", "cadence", "breath", "seed", "kept"];
+  const oldOnly = (r) => !("form" in r) && NEW.every((k) => !(k in r.melody)) && r.melody.steps.every((x) => x.length <= 4);
+  const knob = (k, v) => ev(`(function(){ var i = document.querySelector('#rp-body input[data-k=${k}]'); i.value = ${v}; i.dispatchEvent(new Event('input', { bubbles: true })); return 0; })()`);
+  await knob("gate", 0.6); await knob("vary", 0.5); await sleep(200);
+  await ev("document.querySelectorAll('#rp-body .melgrid .mc')[2 * 16 + 6].click(), 0"); await sleep(300);
+  const r0 = await R();
+  check("A-2: gate, vary, a cell and a step's octave leave no form and no new key", oldOnly(r0) && r0.melody.gate === 0.6 && r0.melody.steps[6][0] === 2, r0);
+  check("the desk's Generate writes a phrase now (Generate a line gone)", await ev("[].some.call(document.querySelectorAll('#rp-body button'), function (b) { return b.textContent === 'Generate'; }) && ![].some.call(document.querySelectorAll('#rp-body button'), function (b) { return b.textContent === 'Generate a line'; })"), null);
   await ev("document.querySelector('#rp-close, #rhythmpanel .ppclose') && document.querySelector('#rp-close, #rhythmpanel .ppclose').click(), 0"); await sleep(300);
   await ev("document.querySelector(\"#ls-tools [data-mode='select']\").click(), 0"); await sleep(300);
   await ev("fsListen.select(null), 0"); await sleep(300);
@@ -97,6 +107,133 @@ try {
   let best = -120; for (let i = 0; i < 30 && best < -45; i++) { await ev(`__fa.walkTo(${Q[0] + i * 1e-7}, ${Q[1]})`); await sleep(400); best = Math.max(best, await level()); }
   const lv = await hear(Q);
   check("walked into, the melody point sounds", lv > -50, [best, lv]);
+  check("A-2: playing it wrote nothing new", oldOnly(await R()), await R());
+
+  /* seq 1 Part 1 Task 10: the form strip and the Melody panel's new controls (design/seq/melody-mock.html), at the point, sound on */
+  const open = async () => { await ev(`fsListen.select(${JSON.stringify(id)}), 0`); await sleep(700); await ev("document.querySelector('#ls-card #f-rhythm').click(), 0"); await sleep(1200); };
+  const click = (sel, i = 0) => ev(`(function(){ var e = document.querySelectorAll(${JSON.stringify(sel)})[${i}]; if (!e) return false; e.click(); return true; })()`);
+  const byText = (sel, t) => ev(`(function(){ var e = [].filter.call(document.querySelectorAll(${JSON.stringify(sel)}), function (b) { return b.textContent.trim() === ${JSON.stringify(t)}; })[0]; if (!e) return false; e.click(); return true; })()`);
+  const key = async (k, code, vk) => { for (const type of ["keyDown", "keyUp"]) await s.send("Input.dispatchKeyEvent", { type, key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, text: type === "keyDown" && k === "Enter" ? "\r" : undefined }); await sleep(250); };
+  await open();
+  const opened = await R();
+  check("A-2: opening the panel with its strip wrote nothing", oldOnly(opened) && await ev("!!document.querySelector('#rp-body .seq-strip')"), opened);
+  /* len 24 */
+  await ev("(function(){ var i = document.querySelector('#rp-body .melpat input'); i.value = 24; i.dispatchEvent(new Event('change', { bubbles: true })); return 0; })()"); await sleep(500);
+  let r1 = await R();
+  check("steps 24: the form appears with a seed, melody.len 24", !!r1.form && typeof r1.form.seed === "number" && r1.melody.len === 24, r1.form);
+  await click("#rp-body .seq-pages button", 1); await sleep(500);
+  const pg = JSON.parse(await ev("JSON.stringify({ first: document.querySelector('#rp-body .melgrid .mc').getAttribute('aria-label'), dis: [].map.call(document.querySelectorAll('#rp-body .seq-pages button'), function (b) { return b.disabled; }), past: document.querySelectorAll('#rp-body .melgrid .mc.past').length })"));
+  check("page 2 shows steps 17-32, pages 3 and 4 disabled, 25-32 dimmed", /^step 17,/.test(pg.first) && pg.dis.join() === "false,false,true,true" && pg.past === 8 * 5, pg);
+  /* step 21: placed on the 5th, then its probability 50 % and condition 1:2 */
+  await click("#rp-body .melgrid .mc", 2 * 16 + 4); await sleep(400);
+  await click("#rp-body .melgrid .mc", 2 * 16 + 4); await sleep(400);
+  await byText("#rp-body .melpop button", "50 %"); await sleep(300);
+  await byText("#rp-body .melpop button", "1:2"); await sleep(300);
+  r1 = await R();
+  check("a step's probability 50 % and condition 1:2 stored as [d,s,o,acc,50,1]", JSON.stringify((r1.melody.steps[20] || []).slice(4)) === "[50,1]" && (r1.melody.steps[20] || [])[0] === 2, r1.melody.steps[20]);
+  await key("Escape", "Escape", 27);
+  check("Escape closes the step's popover, the point stays selected", await ev(`document.querySelector('#rp-body .melpop').hidden && fsListen.selected() === ${JSON.stringify(id)}`), null);
+  /* the chain */
+  await click("#rp-body .melchain .add"); await sleep(500);
+  r1 = await R();
+  check("a chain chip added stores the chain", Array.isArray(r1.melody.chain) && r1.melody.chain.length === 2, r1.melody.chain);
+  await key("Escape", "Escape", 27);
+  /* the strip: a preset, a chip's bars, form off and on */
+  await ev("(function(){ var s = document.querySelector('#rp-body .seq-presets'); var i = [].map.call(s.options, function (o) { return o.textContent; }).indexOf('ABAC'); s.value = s.options[i].value; s.dispatchEvent(new Event('change', { bubbles: true })); return 0; })()"); await sleep(500);
+  r1 = await R();
+  check("preset ABAC: order 'A B A C', the form on", r1.form.order === "A B A C" && r1.form.on === true, r1.form);
+  check("the strip shows four chips", await ev("document.querySelectorAll('#rp-body .seq-chip:not(.add)').length") === 4, null);
+  await click("#rp-body .seq-chip", 0); await sleep(400);
+  check("a chip opens its section", await ev("!!document.querySelector('#rp-body .seq-pop')"), null);
+  await byText("#rp-body .seq-pop .seq-step button", "−"); await sleep(400);
+  await byText("#rp-body .seq-pop .seq-step button", "−"); await sleep(400);
+  r1 = await R();
+  check("a chip's bars 2 stored (and the popover stays open)", !!(r1.form.sections && r1.form.sections.A && r1.form.sections.A.bars === 2) && await ev("!!document.querySelector('#rp-body .seq-pop')"), r1.form);
+  await key("Escape", "Escape", 27);
+  /* the lit chip follows the engine's form over 3 bars (72 bpm: 3.3 s a bar) */
+  const live = [];
+  for (let i = 0; i < 12; i++) {
+    await sleep(900);
+    live.push(JSON.parse(await ev("new Promise(function (ok) { requestAnimationFrame(function () { var c = document.querySelector('#rp-body .seq-chip.play'); ok(JSON.stringify([c ? +c.dataset.i : null, __fa.coreForm ? __fa.coreForm[0] : null, !!document.querySelector('#rp-body .seq-head.preview')])); }); })")));
+  }
+  console.log("lit chip vs core.form[0]", JSON.stringify(live));
+  check("with sound on, the lit chip and core.form[0] agree over 3 bars (and it moved)", live.every((x) => x[1] !== null && x[0] === x[1] && !x[2]) && new Set(live.map((x) => x[1])).size > 1, live);
+  /* keyboard */
+  await ev("document.querySelector('#rp-body .seq-chip').focus(), 0");
+  await key("ArrowRight", "ArrowRight", 39);
+  check("ArrowRight moves to the next chip", await ev("document.activeElement.classList.contains('seq-chip') && document.activeElement.dataset.i === '1'"), null);
+  await key("Enter", "Enter", 13);
+  check("Enter opens it", await ev("!!document.querySelector('#rp-body .seq-pop')"), null);
+  await key("Escape", "Escape", 27);
+  check("Escape closes it and gives the chip back its focus", await ev("!document.querySelector('#rp-body .seq-pop') && document.activeElement.dataset.i === '1'"), null);
+  await ev("document.querySelector('#rp-body .melgrid .mc:not(:disabled)').focus(), 0");
+  await key("ArrowRight", "ArrowRight", 39);
+  const kc = await ev("document.activeElement.getAttribute('aria-label')");
+  check("arrows move between the grid's cells", /^step 18, 9/.test(kc), kc);
+  check("every chip and every cell inside the length is a tab stop", await ev("[].every.call(document.querySelectorAll('#rp-body .seq-chip, #rp-body .melgrid .mc:not(.past)'), function (b) { return b.tagName === 'BUTTON' && !b.disabled && b.tabIndex >= 0; })"), null);
+  /* form off */
+  await click("#rp-body .seq-power"); await sleep(500);
+  r1 = await R();
+  check("Form off: form.on false, the strip says so", !r1.form.on && await ev("!!document.querySelector('#rp-body .seq-offmsg')"), r1.form);
+  await click("#rp-body .seq-power"); await sleep(500);
+  /* Generate, Keep, recall */
+  await byText("#rp-body .melgen button", "Generate"); await sleep(500);
+  const g1 = await R();
+  const seed1 = g1.melody.seed;
+  check("Generate: A, B and C stored, the seed shown", Array.isArray(g1.melody.pats) && g1.melody.pats.length === 2 && g1.melody.steps.length === 24 && typeof seed1 === "number" &&
+    await ev("document.querySelector('#rp-body .melseed input').value") === String(seed1), { seed: seed1, pats: g1.melody.pats && g1.melody.pats.length });
+  await byText("#rp-body .melgen button", "Keep"); await sleep(400);
+  check("Keep: kept has the seed", ((await R()).melody.kept || []).indexOf(seed1) >= 0, (await R()).melody.kept);
+  await byText("#rp-body .melgen button", "Generate"); await sleep(500);
+  const g2 = await R();
+  await byText("#rp-body .melkept button", String(seed1)); await sleep(500);
+  const g3 = await R();
+  check("a kept chip restores the same A", g2.melody.seed !== seed1 && JSON.stringify(g3.melody.steps) === JSON.stringify(g1.melody.steps) && g3.melody.seed === seed1, [seed1, g2.melody.seed, g3.melody.seed]);
+  await ev("document.querySelector('#rp-body .melkept button').focus(), 0");
+  await s.send("Input.dispatchKeyEvent", { type: "keyDown", key: "z", code: "KeyZ", windowsVirtualKeyCode: 90, modifiers: 2 }); await s.send("Input.dispatchKeyEvent", { type: "keyUp", key: "z", code: "KeyZ", windowsVirtualKeyCode: 90, modifiers: 2 }); await sleep(500);
+  check("Ctrl+Z undoes the generation (one step)", (await R()).melody.seed === g2.melody.seed, (await R()).melody.seed);
+  /* fit, and the screenshots: the form on, then a step's popover open */
+  const fit = () => ev(`(function(){ var b = document.getElementById('rp-body'), br = b.getBoundingClientRect(), sp = 0, who = '', low = 0;
+    [].forEach.call(b.querySelectorAll('*'), function (e) { var r = e.getBoundingClientRect(); if (!r.width && !r.height) return; if (e.closest('[hidden]')) return;
+      var o = Math.max(r.right - br.right, r.bottom - br.bottom, br.left - r.left); if (o > sp + 0.5) { sp = o; who = e.className || e.tagName; } low = Math.max(low, r.bottom); });
+    return JSON.stringify({ page: document.documentElement.scrollHeight - innerHeight, scroll: b.scrollHeight - b.clientHeight, spill: Math.round(sp * 10) / 10, who: String(who), free: Math.round(br.bottom - low) }); })()`);
+  const fs = await import("node:fs");
+  for (const [w, h] of [[1440, 900], [1024, 700]]) {
+    await s.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false }); await sleep(900);
+    await open(); await sleep(600);
+    const a = JSON.parse(await fit());
+    await click("#rp-body .melgrid .mc.on"); await sleep(500);
+    const b = JSON.parse(await fit());
+    console.log("fit " + w + "x" + h, JSON.stringify(a), "popover", JSON.stringify(b));
+    check(`fit ${w}x${h}: page 0, #rp-body scroll 0, spill 0 (popover open too)`, a.page === 0 && a.scroll <= 0 && a.spill === 0 && b.page === 0 && b.scroll <= 0 && b.spill === 0, [a, b]);
+    if (w === 1440) {
+      await key("Escape", "Escape", 27);
+      fs.writeFileSync("build/30-melody-form.png", Buffer.from((await s.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+      await click("#rp-body .melgrid .mc.on"); await sleep(400);
+      fs.writeFileSync("build/31-melody-popover.png", Buffer.from((await s.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+      await key("Escape", "Escape", 27);
+    } else {
+      await key("Escape", "Escape", 27);
+      fs.writeFileSync("build/30-melody-form-1024.png", Buffer.from((await s.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+    }
+  }
+  /* contrast (C-7): every enabled text in the strip and the Line column's new rows, against what is under it */
+  const con = JSON.parse(await ev(`(function(){ var cv = document.createElement('canvas'); cv.width = cv.height = 1; var x = cv.getContext('2d', { willReadFrequently: true });
+    function rgb(c) { x.clearRect(0, 0, 1, 1); x.fillStyle = '#000'; x.fillStyle = c; x.fillRect(0, 0, 1, 1); var d = x.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; }
+    function lum(c) { return c.slice(0, 3).map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce(function (s, v, i) { return s + v * [0.2126, 0.7152, 0.0722][i]; }, 0); }
+    function under(e) { var st = []; for (; e; e = e.parentElement) { var c = rgb(getComputedStyle(e).backgroundColor); if (c[3] > 0) { st.push(c); if (c[3] >= 1) break; } } var o = [16, 20, 18];
+      for (var i = st.length - 1; i >= 0; i--) { var a = st[i][3]; o = [0, 1, 2].map(function (k) { return st[i][k] * a + o[k] * (1 - a); }); } return o; }
+    var worst = 99, who = '';
+    [].forEach.call(document.querySelectorAll('#rp-body .seq-strip *, #rp-body .melpat *, #rp-body .seq-pages *, #rp-body .melchain *, #rp-body .melgen *, #rp-body .melkept *'), function (e) {
+      if (![].some.call(e.childNodes, function (n) { return n.nodeType === 3 && n.textContent.trim(); })) return;
+      if (e.closest(':disabled, [aria-disabled=true]')) return;
+      var cs = getComputedStyle(e), fg = rgb(cs.color), bg = under(e), op = 1; for (var q = e; q; q = q.parentElement) op *= +getComputedStyle(q).opacity;
+      fg = [0, 1, 2].map(function (k) { return fg[k] * fg[3] * op + bg[k] * (1 - fg[3] * op); });
+      var L1 = lum(fg), L2 = lum(bg), r = (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05); if (r < worst) { worst = r; who = (e.className || e.tagName) + ' "' + e.textContent.trim().slice(0, 20) + '"'; } });
+    return JSON.stringify({ worst: Math.round(worst * 100) / 100, who: who }); })()`));
+  console.log("contrast", JSON.stringify(con));
+  check("contrast: enabled text in the new controls >= 4.5:1", con.worst >= 4.5, con);
+  await ev("document.querySelector('#rp-close, #rhythmpanel .ppclose') && document.querySelector('#rp-close, #rhythmpanel .ppclose').click(), 0"); await sleep(300);
   /* a phone: the Line tab fits */
   await s.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(1200);
   await ev(`fsListen.select(${JSON.stringify(id)}), 0`); await sleep(900);

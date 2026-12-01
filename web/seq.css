@@ -1,0 +1,123 @@
+/* The sequencer form (web/seq.js) and the Melody panel's new parts, as design/seq/melody-mock.html (Kerem approved 2026-12-01).
+   Tokens only (Design System/Tokens.md, as index.html mirrors them); nothing under --t-xs. Scoped to #rp-body so the page's own
+   button rules (uppercase mono, a pressed button filled with the accent) do not reach them. */
+
+/* ---- the form strip: one row of --s-8 between the recording and the columns; the recording gives that height back ---- */
+#rp-body .seq-strip { position: relative; display: flex; align-items: center; gap: var(--s-3); height: var(--s-8); flex: none; margin: var(--s-1) 0 var(--s-2); }
+#rp-body .melwave.short-for-strip { height: 56px; margin-bottom: 0; }
+#rp-body .seq-power { position: relative; flex: none; padding: 2px 0 2px 1.3rem; border: 0; border-radius: 0; background: transparent;
+  font: 400 var(--t-xs) var(--font-mono); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--faint); }
+#rp-body .seq-power::before { content: ""; position: absolute; left: 0.15rem; top: 50%; width: 0.62rem; height: 0.62rem; margin-top: -0.31rem; border-radius: 50%; border: 1px solid var(--faint); }
+#rp-body .seq-power[aria-pressed="true"] { color: var(--ink); background: transparent; }
+#rp-body .seq-power[aria-pressed="true"]::before { background: var(--lamp); border-color: var(--lamp); box-shadow: 0 0 0 3px color-mix(in oklch, var(--lamp) 18%, transparent); }
+#rp-body .seq-power:hover { color: var(--ink); background: transparent; }
+#rp-body .seq-track { position: relative; flex: 1; min-width: 0; display: flex; gap: 3px; height: 38px; }
+#rp-body .seq-chip { position: relative; flex: var(--bars) 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 4px 6px 5px;
+  background: var(--panel); border: 1px solid var(--hairline); border-radius: 2px; text-align: left; overflow: hidden; letter-spacing: 0; text-transform: none; color: var(--ink); }
+#rp-body .seq-chip:hover { background: var(--raised); }
+#rp-body .seq-chip .l { display: flex; align-items: baseline; gap: var(--s-2); white-space: nowrap; }
+#rp-body .seq-chip .l b { font: 700 var(--t-sm)/1 var(--font-mono); color: var(--ink); }
+#rp-body .seq-chip .l em { font: 400 var(--t-xs)/1 var(--font-mono); font-style: normal; color: var(--dim); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+#rp-body .seq-chip .bars { display: flex; gap: 2px; height: 4px; }
+#rp-body .seq-chip .bars i { flex: 1; background: var(--raised); border-radius: 1px; }
+#rp-body .seq-chip .bars i.done { background: color-mix(in oklch, var(--accent) 45%, var(--raised)); }
+#rp-body .seq-chip .bars i.now { background: linear-gradient(90deg, var(--lamp) 0 45%, color-mix(in oklch, var(--lamp) 35%, var(--raised)) 45%); }
+#rp-body .seq-chip.f { flex: 0 0 auto; min-width: 5.4rem; background: color-mix(in oklch, var(--panel) 50%, transparent); border-style: dashed; }
+#rp-body .seq-chip.x { background: transparent; border-style: dashed; }
+#rp-body .seq-chip.play { border-color: color-mix(in oklch, var(--accent) 60%, transparent); background: color-mix(in oklch, var(--accent) 14%, var(--panel)); }
+#rp-body .seq-chip:focus-visible { outline: 2px solid var(--lamp); outline-offset: 1px; }
+#rp-body .seq-chip.add { flex: 0 0 1.6rem; padding: 0; display: grid; place-items: center; background: transparent; border-style: dashed; color: var(--dim); font: 400 var(--t-sm) var(--font-mono); }
+#rp-body .seq-head { position: absolute; top: 22px; bottom: 1px; width: 2px; margin-left: -1px; background: var(--lamp); border-radius: 1px;
+  box-shadow: 0 0 6px color-mix(in oklch, var(--lamp) 50%, transparent); pointer-events: none; }
+#rp-body .seq-head.preview { background: transparent; border-left: 2px dotted var(--dim); box-shadow: none; }
+#rp-body .seq-offmsg { flex: 1; min-width: 0; display: flex; align-items: center; height: 38px; padding: 0 var(--s-3); border: 1px dashed var(--hairline); border-radius: 2px;
+  font: 400 var(--t-xs) var(--font-mono); letter-spacing: 0.04em; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#rp-body .seq-preview { flex: none; font: 400 var(--t-xs) var(--font-mono); color: var(--dim); letter-spacing: 0.04em; white-space: nowrap; }
+#rp-body .seq-preview[hidden] { display: none; }
+#rp-body .seq-ctl { flex: none; display: flex; align-items: center; gap: var(--s-2); font: 400 var(--t-sm) var(--font-body); color: var(--dim); }
+#rp-body .seq-presets { flex: none; width: 6.6rem; padding: 2px 1.4rem 2px var(--s-2); font: 400 var(--t-xs) var(--font-mono); border-radius: 4px; }
+#rp-body .seq-vary { flex: none; display: grid; grid-template-columns: auto 24px 2.8rem; gap: var(--s-2); margin: 0; font-size: var(--t-sm); }
+#rp-body .seq-vary.off { opacity: 0.45; pointer-events: none; }
+
+/* segmented toggles (C-8: a toggle, never a scrollbar) */
+#rp-body .seq-seg { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); border: 1px solid var(--hairline); border-radius: 4px; overflow: hidden; }
+#rp-body .seq-seg button { min-width: 0; padding: 4px 2px; font: 400 var(--t-xs)/1 var(--font-mono); letter-spacing: 0; text-transform: none; color: var(--dim);
+  background: transparent; border: 0; border-right: 1px solid var(--hairline); border-radius: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+#rp-body .seq-seg button:last-child { border-right: 0; }
+#rp-body .seq-seg button:hover { color: var(--ink); background: var(--raised); }
+#rp-body .seq-seg button[aria-pressed="true"] { background: color-mix(in oklch, var(--accent) 20%, var(--sunk)); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--accent) 55%, transparent); }
+#rp-body .seq-seg button:disabled { opacity: 1; color: color-mix(in oklch, var(--faint) 62%, var(--sunk));
+  background: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in oklch, var(--hairline) 60%, transparent) 3px 4px); }
+#rp-body .seq-seg button:focus-visible { outline: 2px solid var(--lamp); outline-offset: -2px; }
+#rp-body .seq-fill { width: 5.6rem; }
+#rp-body .seq-prime { width: 1.8rem; }
+
+/* the stepper: − n + */
+#rp-body .seq-step { display: inline-grid; grid-template-columns: 1.3rem 2.2rem 1.3rem; border: 1px solid var(--hairline); border-radius: 4px; overflow: hidden; }
+#rp-body .seq-step button { padding: 3px 0; font: 400 var(--t-xs)/1 var(--font-mono); letter-spacing: 0; color: var(--dim); background: transparent; border: 0; border-radius: 0; }
+#rp-body .seq-step button:hover { color: var(--ink); background: var(--raised); }
+#rp-body .seq-step button:disabled { opacity: 1; color: color-mix(in oklch, var(--faint) 78%, var(--panel)); background: transparent; }
+#rp-body .seq-step input { width: 100%; min-width: 0; padding: 3px 0; text-align: center; font: 400 var(--t-xs)/1 var(--font-mono); color: var(--ink); background: var(--sunk);
+  border: 0; border-left: 1px solid var(--hairline); border-right: 1px solid var(--hairline); border-radius: 0; font-variant-numeric: tabular-nums; -moz-appearance: textfield; appearance: textfield; }
+#rp-body .seq-step input::-webkit-inner-spin-button, #rp-body .seq-step input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+#rp-body .seq-step input:focus-visible { outline: 2px solid var(--lamp); outline-offset: -2px; }
+#rp-body .seq-step.no input::placeholder { color: color-mix(in oklch, var(--faint) 78%, var(--panel)); }
+
+/* popovers: a section's, a chain op's (the step's is .melpop) */
+#rp-body .seq-pop { position: absolute; z-index: 6; width: 17rem; padding: var(--s-3); background: var(--panel); border: 1px solid var(--hairline); border-radius: 6px;
+  box-shadow: 0 10px 30px oklch(10% 0.01 162 / 0.6); display: flex; flex-direction: column; gap: var(--s-2); }
+#rp-body .seq-pop::before, #rp-body .melpop.wide::before { content: ""; position: absolute; top: -6px; left: var(--tip, 50%); width: 10px; height: 10px; margin-left: -5px; background: var(--panel);
+  border-left: 1px solid var(--hairline); border-top: 1px solid var(--hairline); transform: rotate(45deg); }
+#rp-body .seq-pop.up::before, #rp-body .melpop.wide.up::before { top: auto; bottom: -6px; transform: rotate(225deg); }
+#rp-body .seq-pop h4 { margin: 0; font: 400 var(--t-xs) var(--font-mono); letter-spacing: var(--track-meta); text-transform: uppercase; color: var(--dim); }
+#rp-body .seq-pl, #rp-body .melpl { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr); align-items: center; gap: var(--s-2); font: 400 var(--t-sm) var(--font-body); color: var(--dim); }
+#rp-body .seq-pl > span:first-child, #rp-body .melpl > span:first-child { white-space: nowrap; }
+#rp-body .seq-duo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-1); }
+#rp-body .seq-dev { width: 100%; min-width: 0; padding: 2px 1.4rem 2px var(--s-2); font: 400 var(--t-xs) var(--font-mono); border-radius: 4px; }
+#rp-body .seq-say, #rp-body .melsay { margin: 0; font-size: var(--t-sm); line-height: 1.4; color: var(--dim); }
+#rp-body .seq-rest, #rp-body .melpop.wide .ghost { width: 100%; padding: 4px; font: 400 var(--t-sm) var(--font-body); letter-spacing: 0; text-transform: none; color: var(--ink); background: transparent; border: 1px solid var(--bdr); border-radius: 2px; }
+#rp-body .seq-rest:hover, #rp-body .melpop.wide .ghost:hover { background: var(--raised); }
+
+/* ---- the Melody panel's line: pattern tabs + length, the pages, the grid's marks, the chain, Generate ---- */
+#rp-body .melpat { display: flex; align-items: center; gap: var(--s-2); margin: var(--s-1) 0; font: 400 var(--t-sm) var(--font-body); color: var(--dim); }
+#rp-body .melpat .seq-seg { flex: 0 0 6.2rem; }
+#rp-body .melpat .seq-seg button { font-weight: 700; }
+#rp-body .melpat .lab { margin-left: auto; }
+#rp-body .seq-pages { margin: 0 0 var(--s-1); }
+#rp-body .melgrid .mc.half { background: repeating-linear-gradient(135deg, var(--accent) 0 2px, color-mix(in oklch, var(--accent) 30%, var(--sunk)) 2px 4px); }
+#rp-body .melgrid .mc.cond { position: relative; }
+#rp-body .melgrid .mc.cond::after { content: ""; position: absolute; right: 1px; top: 1px; width: 4px; height: 4px; border-radius: 50%; background: var(--sunk); }
+#rp-body .melgrid .mc.col-now:not(.on):not(.half) { background: color-mix(in oklch, var(--lamp) 28%, transparent); }
+#rp-body .melgrid .mc.now { background: var(--lamp); }
+#rp-body .melgrid .mc.past, #rp-body .melgrid .ms.past, #rp-body .melgrid .mo.past { opacity: 0.28; cursor: default; }
+#rp-body .melgrid .mc.past:hover { outline: 0; }
+#rp-body .melchain { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 3px; margin: var(--s-2) 0 var(--s-1); }
+#rp-body .melchain .lab, #rp-body .melkept .lab { font: 400 var(--t-sm) var(--font-body); color: var(--dim); margin-right: var(--s-1); }
+#rp-body .melcc { display: inline-flex; align-items: center; gap: 4px; padding: 3px 5px; font: 400 var(--t-xs)/1 var(--font-mono); letter-spacing: 0; text-transform: none; color: var(--dim);
+  background: var(--panel); border: 1px solid var(--hairline); border-radius: 2px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#rp-body .melcc:hover { color: var(--ink); background: var(--raised); }
+#rp-body .melcc sup { font-size: var(--t-xs); line-height: 1; vertical-align: 0; color: var(--dim); }
+#rp-body .melcc.add { color: var(--dim); background: transparent; border-style: dashed; }
+#rp-body .melcc[aria-pressed="true"] { color: var(--ink); border-color: color-mix(in oklch, var(--accent) 55%, transparent); background: color-mix(in oklch, var(--accent) 20%, var(--sunk)); box-shadow: none; }
+#rp-body .melgen { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--s-1); margin-top: var(--s-2); }
+#rp-body .melseed { display: flex; align-items: center; gap: var(--s-2); padding: 0 0 0 var(--s-2); font: 400 var(--t-sm) var(--font-body); color: var(--dim); background: var(--sunk);
+  border: 1px solid var(--hairline); border-radius: 2px; min-width: 0; }
+#rp-body .melseed input { flex: 1; min-width: 0; padding: 3px 0; font: 400 var(--t-xs) var(--font-mono); color: var(--ink); background: transparent; border: 0; font-variant-numeric: tabular-nums; }
+#rp-body .melseed input::placeholder { color: var(--dim); }
+#rp-body .melseed input:focus-visible { outline: 0; }
+#rp-body .melseed:focus-within { outline: 2px solid var(--lamp); outline-offset: 1px; }
+#rp-body .melgen button { padding: 3px var(--s-3); font: 400 var(--t-sm) var(--font-body); letter-spacing: 0; text-transform: none; color: var(--ink); background: var(--panel); border: 1px solid var(--bdr); border-radius: 2px; white-space: nowrap; }
+#rp-body .melgen button:hover { background: var(--raised); }
+#rp-body .melkept { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; margin-top: var(--s-1); }
+#rp-body .melkept .none { font-size: var(--t-sm); color: var(--dim); }
+
+/* the step's popover on the desk: slice | octave + accent, how often it plays, on which loops, in words */
+#rp-body .melpop.wide { width: 25rem; display: flex; flex-direction: column; gap: var(--s-2); }
+#rp-body .melpop.wide h4 { margin: 0; }
+#rp-body .melpop.wide .melseg { margin: 0; }
+#rp-body .melpop.wide .melseg button { font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#rp-body .melpop.wide .melseg button:nth-child(4n) { border-right: 0; }
+#rp-body .melpop.wide .melseg button:nth-child(n+5) { border-top: 1px solid var(--hairline); }
+#rp-body .meltwo { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); }
+#rp-body .meltwo .melpl { grid-template-columns: 2.6rem minmax(0, 1fr); }
+#rp-body .melstack { display: flex; flex-direction: column; gap: var(--s-1); }
