@@ -12,3 +12,9 @@
  Mock (design/seq/melody-mock.html, 9 frames x 2 sizes): every frame scroll 0, spill 0 (columns, strip, chips, popovers, header), nothing past the screen; free 1440x900 ≥ 229 (popover open) / 291, 1024x700 ≥ 29 (step popover open) / 69 (Line column). Contrast: all enabled text ≥ 4.75:1 (lowest: '·' rest marks), disabled pages / dev stepper 3.27–3.94:1.
 
 2026-12-01 Part 1 Task 9 — Kerem approved the Melody mock: "yes" (to the 5 questions with the defaults: chip "A 4" enough; hatching/dot step marks, no extra row; Generate in the header beside the strip; strip shown dimmed with no recording; chain wraps at 1024). Kerem also restored Supabase.
+
+2026-12-02 Part 1 Task 12 — verify (seq-1 c31f564)
+ Built: form engine (sections A/B/C/F/X, order with primes, fills, seeded draws), Melody grid (len ≤ 64, 3 patterns, per-step chance + condition, chain of ≤ 8 development ops incl. rotate, cadence, breath), fs_engine_form live readout, the Melody panel (form strip, pattern tabs, pager, step popover, chain chips, Generate/seed/Keep/recall, Ctrl+Z), Test 24 (APK + iOS rc 0).
+ Measured: run.py 38/38 (2nd run; 1st stopped at row C metal x3 p99.9 1.019 under load from other sessions, composer alone 2 of 3 pass); core_test seq: 6 kept hashes match, cost p99.9 0.49–0.55 ms, max ≤ 0.81, 0 blocks over 1.5 ms, added mean ≈ −0.002 ms, form read 0.28–0.30 ms; npm test 580/580; web_melody 46/0, web_plain 5, web_mixer 18, web_core no errors; fit 1440x900 0/0/0 (free 270), 1024x700 0/0/0 (free 48, popover open 32); lowest enabled-text contrast 5.49:1.
+ Final review (opus): ready; fixed N3 + m5. Left: m1–m4, m6, N1, N2, N4 (SDD ledger). Tell Kerem: once a point's form is made it stays (one-time phase snap, Decision 6).
+ UNVERIFIED: phone CPU with four grid points; how it sounds on a walk; Kerem's ear.
