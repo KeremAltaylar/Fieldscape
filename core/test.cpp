@@ -512,10 +512,15 @@ static void test_seq() {
             { "M1", R"({"melody":{"vary":0.5,"lo":"36","gate":0.5}})", 2, SEQ_KEPT_M1 } };
         bool ok = true;
         for (auto &k : ks) {
-            const auto a = point_render(k.json, k.kind, 20, 11), b = point_render(k.json, k.kind, 20, 11);
+            NoteLog log;   /* the point's own notes: hits 10-13 (slot), grains 20, melody 30 (the route's voices are off) */
+            const auto a = point_render(k.json, k.kind, 20, 11, 0, &log), b = point_render(k.json, k.kind, 20, 11);
             const uint64_t h = hash_f(a);
-            std::printf("seq kept %s: hash %llu%s\n", k.name, (unsigned long long)h, h == k.want ? "" : "  (differs from the recorded constant)");
+            double e = 0; for (float v : a) e += (double)v * v;
+            const double db = 10 * std::log10(e / a.size() + 1e-30); int notes = 0;
+            for (int r : log.role) notes += k.kind == 0 ? (r >= 10 && r <= 13) : r == (k.kind == 1 ? 20 : 30);
+            std::printf("seq kept %s: hash %llu%s; %.1f dBFS rms, %d notes\n", k.name, (unsigned long long)h, h == k.want ? "" : "  (differs from the recorded constant)", db, notes);
             assert(a == b);   /* the harness is itself deterministic */
+            assert(db > -50 && notes > 0);   /* it sounds: well above the route's own -57 dB floor, and the point fired */
             ok = ok && h == k.want;
         }
         assert(ok);
@@ -3527,6 +3532,7 @@ int main(int argc, char **argv) {
         }
     }
     test_fx();
+    test_seq();
     std::printf("core ok\n");
     return 0;
 }
