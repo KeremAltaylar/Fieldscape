@@ -6113,15 +6113,28 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || $("#rhythmpanel").hidden || selected !== melUndo.id) { return; }
     if (window.FsComposeDock && FsComposeDock.isOpen()) { return; }
     var f = feature(selected); if (!f) { return; }
+    if (JSON.stringify(f.properties.rhythm) !== melUndo.after) { melUndo = null; return; }
     e.preventDefault();
     f.properties.rhythm = JSON.parse(melUndo.json); melUndo = null;
     claimEdit(f); save(); melAgain(); toast("The phrase before it is back");
   });
   function renderMelodyPanel(f, r, body, commitQ) {
     var point = pointColumn(f, soundOf(f), commitQ), desk = melSeqDesk(), id = f.properties.id;
-    if (melUi.id !== id) { melUi = { id: id, tab: 0, page: 0, chain: -1, sec: { open: -1 } }; }
+    if (melUi.id !== id) { melUi = { id: id, tab: 0, page: 0, chain: -1, sec: { open: -1 } }; melUndo = null; }
     melTickFn = null;
-    var commitNew = function (fn) { FsSeqModel.ensureForm(r); fn(); seqCleanIn(r); claimEdit(f); save(); };
+    /* a new control: fn runs on a provisional form; when what clean would store is unchanged (a default pressed again, "off" chosen
+       on an old point) nothing is made or stored - only a real change makes the form (ensureForm: its seed, cadence auto) (A-2) */
+    var commitNew = function (fn) {
+      var before = JSON.stringify(FsSeqModel.clean(r, "melody")), had = "form" in r;
+      melUndo = null;
+      if (!had) { r.form = {}; }
+      fn();
+      var prov = r.form;
+      if (!had) { delete r.form; }
+      if (JSON.stringify(FsSeqModel.clean(had ? r : Object.assign({}, r, { form: prov }), "melody")) === before) { seqCleanIn(r); return false; }
+      if (!had) { FsSeqModel.ensureForm(r); Object.keys(prov).forEach(function (k) { r.form[k] = prov[k]; }); }
+      seqCleanIn(r); claimEdit(f); save(); return true;
+    };
     var live = function () {
       return core && core.on && core.watch === id && core.form && core.live && performance.now() - core.live.t < 1000 ? core.form : null;
     };
@@ -6147,7 +6160,7 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
       return;
     }
     var m = melodyOf(r);
-    var commitR = function () { seqCleanIn(r); claimEdit(f); save(); };
+    var commitR = function () { melUndo = null; seqCleanIn(r); claimEdit(f); save(); };   /* an edit after a generation: Ctrl+Z no longer reaches back past it */
     var waiting = !m.slices.length && !m.failed;
     ensureSlices(f, false);   /* none yet, or the recording changed since they were found */
 
@@ -6174,7 +6187,7 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
       ph.appendChild(FsSeq.seg([[0, "A"], [1, "B"], [2, "C"]], tab, function (v) { melUi.tab = v; melUi.page = 0; melAgain(); }, { label: "pattern edited", fk: "pat" }));
       var lab = document.createElement("span"); lab.className = "lab"; lab.textContent = "steps"; ph.appendChild(lab);
       ph.appendChild(FsSeq.stepper(plen, 1, 64, function (v) { commitNew(function () { melPatW(m, tab).len = v; }); melAgain(); }, { label: "steps", fk: "len" }));
-      ph.title = "The pattern you edit (A, B or C: the sections choose which plays) and its length, 1 to 64 steps";
+      ph.title = "The pattern you edit (A, B or C: the sections choose which plays) and its length, 1 to 64 steps. B and C play A until edited; editing C first fixes B as a copy of A";
       line.push(ph);
       line.push(FsSeq.pager(plen, page, function (v) { melUi.page = v; melAgain(); }));
     }
@@ -6233,17 +6246,21 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
       e.preventDefault();
       var n = cellAt(nd, ni); if (n && !n.disabled) { n.focus(); }
     });
-    openPop = function (i, at) {
+    openPop = function (i, at, fi) {
       P = melPat(m, tab);
       var st = melStep(P, i), ns = Math.max(1, m.slices.length), pr = typeof st[4] === "number" ? st[4] : 100, cd = st[5] | 0;
       pop.textContent = "";
       var h = document.createElement("h4"); h.textContent = "Step " + (i + 1) + " · the " + MEL_DEG[st[0]]; pop.appendChild(h);
-      var again = function () { drawGrid(); var d1 = melStep(melPat(m, tab), i)[0]; if (d1 >= 0) { openPop(i, cellAt(d1, i)); } else { pop.hidden = true; } };
+      var again = function () {   /* drawn again with the new values; the focus stays on the same button */
+        var bs = [].slice.call(pop.querySelectorAll("button")), fi = bs.indexOf(document.activeElement);
+        drawGrid(); var d1 = melStep(melPat(m, tab), i)[0];
+        if (d1 >= 0) { openPop(i, cellAt(d1, i), fi); } else { pop.hidden = true; }
+      };
       var seg = function (items, cur, set, nw, n) {
         var g = document.createElement("div"); g.className = "melseg"; g.style.setProperty("--n", n || Math.min(4, items.length));
         items.forEach(function (it) {
           var b = document.createElement("button"); b.type = "button"; b.textContent = it[1]; b.setAttribute("aria-pressed", String(it[0] === cur));
-          b.addEventListener("click", function () { writeStep(i, function (s) { set(s, it[0]); }, nw); again(); });
+          b.addEventListener("click", function () { if (it[0] === cur) { return; } writeStep(i, function (s) { set(s, it[0]); }, nw); again(); });   /* the current one again: nothing to write (A-2) */
           g.appendChild(b);
         });
         return g;
@@ -6285,6 +6302,10 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
         pop.style.top = (cb.bottom - wb.top + 6) + "px";
       }
       melPopCell = at;
+      pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", h.textContent);
+      /* the focus goes into it (the button it was on, else the slice playing), and Escape gives it back to the cell */
+      var bs = pop.querySelectorAll("button"), to = fi >= 0 && bs[fi] ? bs[fi] : pop.querySelector('button[aria-pressed="true"]') || bs[0];
+      if (to) { to.focus(); }
     };
     pop.addEventListener("keydown", function (e) {
       e.stopPropagation();   /* the page's Escape would deselect the point, its Delete remove it */
@@ -6359,8 +6380,9 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
       /* Generate: A, B (answering A) and C, the chain and the cadence from a seed; Keep keeps it, a kept chip recalls it */
       var generate = function (seed) {
         var ph2 = FsSeqModel.generatePhrase(seed, { slices: Math.max(1, m.slices.length), len: melLen(m) });
-        melUndo = { id: id, json: JSON.stringify(r) };
+        var prior = JSON.stringify(r);
         commitNew(function () { m.steps = ph2.A.steps; m.len = ph2.A.len; m.pats = [ph2.B, ph2.C]; m.chain = ph2.chain; m.cadence = ph2.cadence; m.seed = seed; });
+        melUndo = { id: id, json: prior, after: JSON.stringify(r) };   /* undone only while nothing else has changed since */
         pop.hidden = true; melUi.chain = -1;
         toast("A new phrase · seed " + seed + " · Ctrl Z undoes it");
         melAgain();
@@ -7502,7 +7524,7 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
     $("#rhythmpanel").hidden = false;
     renderRhythmPanel();
   });
-  $("#rp-close").addEventListener("click", function () { $("#rhythmpanel").hidden = true; coreWatch(""); });
+  $("#rp-close").addEventListener("click", function () { $("#rhythmpanel").hidden = true; coreWatch(""); melUndo = null; });
   $("#rp-reset").addEventListener("click", function () {
     var f = feature(selected);
     if (!f) { return; }

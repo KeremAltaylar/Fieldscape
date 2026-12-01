@@ -117,6 +117,30 @@ try {
   await open();
   const opened = await R();
   check("A-2: opening the panel with its strip wrote nothing", oldOnly(opened) && await ev("!!document.querySelector('#rp-body .seq-strip')"), opened);
+  /* fix round 1, A-2: a new control pressed at its current default writes nothing (no form, no cadence) */
+  await click("#rp-body .seq-fill button", 0); await sleep(400);
+  await click("#rp-body .melgrid .mc.on", 0); await sleep(400);
+  await byText("#rp-body .melpop button", "100 %"); await sleep(300);
+  await byText("#rp-body .melpop button", "always"); await sleep(300);
+  await key("Escape", "Escape", 27);
+  await click("#rp-body .melchain .melcc", 0); await sleep(400);
+  await byText("#rp-body .seq-pop button", "repeat"); await sleep(300);
+  await key("Escape", "Escape", 27);
+  const still = await R();
+  check("A-2: fill off, a step's 100 % / always, the chain's repeat pressed again: the rhythm unchanged, no form, no cadence", JSON.stringify(still) === JSON.stringify(opened), still.form || still.melody.cadence);
+  /* fix round 1, a11y: Enter on a lit step moves the focus into its popover; Escape gives it back to the step */
+  await ev("document.querySelector('#rp-body .melgrid .mc.on').focus(), 0");
+  const stepLabel = await ev("document.activeElement.getAttribute('aria-label')");
+  await key("Enter", "Enter", 13);
+  check("Enter on a step: the focus is inside its popover (a named dialog)", await ev("!!document.activeElement.closest('#rp-body .melpop') && document.querySelector('#rp-body .melpop').getAttribute('role') === 'dialog' && !!document.querySelector('#rp-body .melpop').getAttribute('aria-label')"), null);
+  await key("Escape", "Escape", 27);
+  check("Escape: the focus is back on the step", await ev("document.activeElement.getAttribute('aria-label')") === stepLabel, await ev("document.activeElement.getAttribute('aria-label')"));
+  await ev("document.querySelector('#rp-body .seq-fill button').focus(), 0");
+  await ev("document.querySelector('#rp-body .seq-power').click(), 0"); await sleep(500);
+  await ev("document.querySelector('#rp-body .seq-chip').focus(), 0"); await key("Enter", "Enter", 13);
+  check("Enter on a chip: the focus is inside the section's popover (a named dialog)", await ev("!!document.activeElement.closest('#rp-body .seq-pop') && !!document.querySelector('#rp-body .seq-pop').getAttribute('aria-label')"), null);
+  await key("Escape", "Escape", 27);
+  await ev("document.querySelector('#rp-body .seq-power').click(), 0"); await sleep(500);
   /* len 24 */
   await ev("(function(){ var i = document.querySelector('#rp-body .melpat input'); i.value = 24; i.dispatchEvent(new Event('change', { bubbles: true })); return 0; })()"); await sleep(500);
   let r1 = await R();
@@ -192,6 +216,13 @@ try {
   await ev("document.querySelector('#rp-body .melkept button').focus(), 0");
   await s.send("Input.dispatchKeyEvent", { type: "keyDown", key: "z", code: "KeyZ", windowsVirtualKeyCode: 90, modifiers: 2 }); await s.send("Input.dispatchKeyEvent", { type: "keyUp", key: "z", code: "KeyZ", windowsVirtualKeyCode: 90, modifiers: 2 }); await sleep(500);
   check("Ctrl+Z undoes the generation (one step)", (await R()).melody.seed === g2.melody.seed, (await R()).melody.seed);
+  /* fix round 1: an edit after a generation ends its undo - Ctrl+Z keeps the edit */
+  await byText("#rp-body .melgen button", "Generate"); await sleep(500);
+  await click("#rp-body .melgrid .mc:not(.on):not(.half):not(.past)", 0); await sleep(400);
+  const edited = await R();
+  await ev("document.querySelector('#rp-body .melgen button').focus(), 0");
+  await s.send("Input.dispatchKeyEvent", { type: "keyDown", key: "z", code: "KeyZ", windowsVirtualKeyCode: 90, modifiers: 2 }); await s.send("Input.dispatchKeyEvent", { type: "keyUp", key: "z", code: "KeyZ", windowsVirtualKeyCode: 90, modifiers: 2 }); await sleep(500);
+  check("Generate, then a cell edited, then Ctrl+Z: the edit is kept", JSON.stringify(await R()) === JSON.stringify(edited), null);
   /* fit, and the screenshots: the form on, then a step's popover open */
   const fit = () => ev(`(function(){ var b = document.getElementById('rp-body'), br = b.getBoundingClientRect(), sp = 0, who = '', low = 0;
     [].forEach.call(b.querySelectorAll('*'), function (e) { var r = e.getBoundingClientRect(); if (!r.width && !r.height) return; if (e.closest('[hidden]')) return;

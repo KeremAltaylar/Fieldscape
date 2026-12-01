@@ -21,7 +21,7 @@
       b.setAttribute("aria-pressed", String(it[0] === cur));
       if (o.dis && o.dis(it[0])) { b.disabled = true; }
       if (o.fk) { b.dataset.fk = o.fk + ":" + it[0]; }
-      b.addEventListener("click", function () { pick(it[0]); });
+      b.addEventListener("click", function () { if (it[0] === cur && !o.toggle) { return; } pick(it[0]); });   /* the current one again: nothing to write (A-2) */
       g.appendChild(b);
     });
     return g;
@@ -60,8 +60,12 @@
     if (pop) { pop.el.remove(); pop = null; }
     var p = el("div", "seq-pop" + (cls ? " " + cls : "")); p.setAttribute("role", "dialog");
     build(p); host.appendChild(p);
+    var h = p.querySelector("h4"); p.setAttribute("aria-label", h ? h.textContent : "options");
     place(p, anchor, host);
     pop = { el: p, anchor: anchor, onClose: onClose };
+    /* the focus goes into it (its first choice made, else its first control); Escape gives it back to the anchor */
+    var to = p.querySelector('button[aria-pressed="true"]:not(:disabled)') || p.querySelector("button:not(:disabled), select, input:not(:disabled)");
+    if (to) { to.focus(); }
     p.addEventListener("keydown", function (e) { e.stopPropagation(); });   /* the page's keys (Delete removes the point) are not the popover's */
     return p;
   }
@@ -73,12 +77,13 @@
     p.style.left = (left - hb.left) + "px"; p.style.top = (top - hb.top) + "px";
     p.style.setProperty("--tip", (mid - left) + "px");
   }
+  function live() { if (pop && !pop.el.isConnected) { pop = null; } return pop; }   /* a panel rebuilt or closed under it: gone */
   document.addEventListener("pointerdown", function (e) {
-    if (pop && !pop.el.contains(e.target) && !pop.anchor.contains(e.target)) { closePop(false); }
+    if (live() && !pop.el.contains(e.target) && !pop.anchor.contains(e.target)) { closePop(false); }
   }, true);
   /* Escape closes it and gives its anchor the focus back, wherever the focus is; the page's Escape (deselect) does not run */
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && pop) { e.stopImmediatePropagation(); e.preventDefault(); closePop(true); }
+    if (e.key === "Escape" && live()) { e.stopImmediatePropagation(); e.preventDefault(); closePop(true); }
   }, true);
 
   var OP_SAY = { repeat: "as written", seq: "moved by chord steps", invert: "upside down", retro: "backwards", augment: "at half speed",
@@ -172,7 +177,7 @@
         }, { label: "here plays", fk: "sec-let" }));
         here.appendChild(seg([[true, "′"]], prime, function () {
           var nt = toks.slice(); nt[i] = L + (prime ? "" : "'"); o.set(function (f) { f.order = M.fmtOrder(nt); });
-        }, { cls: "seq-prime", label: "prime", fk: "sec-prime", dis: function () { return s > 2; } }));
+        }, { cls: "seq-prime", label: "prime", fk: "sec-prime", toggle: true, dis: function () { return s > 2; } }));
         row("here plays", here);
         row("bars", stepper(sec.bars, 1, 16, function (v) { o.set(function (f) { sect(f, L).bars = v; }); }, { label: "bars", fk: "sec-bars" }));
         if (o.kind === "melody") {
@@ -234,5 +239,5 @@
   }
 
   window.FsSeq = { formStrip: formStrip, pager: pager, seg: seg, stepper: stepper, openPop: openPop, closePop: closePop,
-    isOpen: function () { return !!pop; }, opName: opName, opDefault: opDefault, opRange: opRange, OP_SAY: OP_SAY, DEV_OPS: DEV_OPS };
+    isOpen: function () { return !!live(); }, opName: opName, opDefault: opDefault, opRange: opRange, OP_SAY: OP_SAY, DEV_OPS: DEV_OPS };
 })();
