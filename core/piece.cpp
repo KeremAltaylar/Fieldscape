@@ -690,8 +690,8 @@ struct Rhythm {
     bool melody = false;              /* Melody: a grains point's voices and recording, its own line (grains is true too) */
     int mstep = 0;                    /* Melody: the step of its line playing next (0..len-1, whatever the rhythm's steps) */
     long long g0 = -1;                /* seq 1, grid Melody: the tick its developed loop (mdev) starts on; -1 none yet */
-    comp::MNote mdev[64];             /* that loop by step (len 0: a rest): the pattern after the prime, the chain and the cadence */
-    int mcad = -1;                    /* the loop's cadence step (-1 none): vary leaves its degree */
+    comp::MNote mdev[64];             /* that loop by step (len 0: a rest): the pattern after the prime and the chain */
+    long long gocc = -1, ncad = -1;   /* the occurrence (its start bar) whose cadence step ncad (-1 none) was found */
     RhythmCfg cfg;
     Ctl gain;
     float host_g = 0;                 /* the level the walk last gave it, before any solo */
@@ -2671,42 +2671,42 @@ struct Piece : Device {
         const double w = m.gain * (st.acc ? 1.4 : 1) * (1 + (draw() - 0.5) * v * 0.3);
         *gv = GrainV{ true, sl.at * sr, rate, time, a, d, std::max(0.0, len - a - d - rel), m.sustain, w, len };
         R.gm[R.gmi] = { time, dur > 0 ? sl.at / dur : 0, dur > 0 ? std::min(1.0, sl.len / dur) : 0 }; R.gmi = (R.gmi + 1) % 96; R.gmn = std::min(96, R.gmn + 1);
-        if (on_note) on_note(note_ctx, 30, 440 * std::pow(2.0, (t - 69) / 12.0), at, time, 0);
+        if (on_note) on_note(note_ctx, 30, 440 * std::pow(2.0, (t - 69) / 12.0), at, time, grid ? len : 0);   /* grid: the note's length (tests) */
     }
     /* seq 1: does step i (loop `loop` of an occurrence of `loops`) sound - its condition, then its probability (bar-keyed) */
     static bool mel_plays(const form::Cfg &F, const MelStep &s, long long bar, int i, long long loop, int loops, bool fill) {
         if (!form::cond_ok(s.c, (int)(loop & 0x3FFFFFFF), loops, fill)) return false;   /* 2^30: keeps every N:4 phase */
         return s.p >= 100 || form::draw(F.seed, bar, form::L_PROB, (int)((i + 64 * loop) & 0x7FFFFFFF)) < s.p / 100.0;
     }
-    /* seq 1: a loop's line, once at its start (or when the point joins mid-loop): pattern P developed by the prime's op (a
-       prime only), then by chain[loop mod n]; on the occurrence's last loop the last step that sounds gets the cadence */
-    void melody_develop(Rhythm &R, const form::Pos &p, const MelPat &P, long long loop, int loops, long long steps, int stride) {
-        const MelCfg &m = R.cfg.m; const form::Cfg &F = R.cfg.form; const int len = P.len;
-        comp::MNote a[64], b[64]; int n = 0;
-        for (int i = 0; i < len; i++) if (P.st[i].d >= 0) { comp::MNote &x = a[n++]; x = comp::MNote{}; x.deg = P.st[i].d; x.oct = P.st[i].o; x.start = (uint8_t)i; x.len = 1; x.tag = (uint8_t)i; }
-        uint8_t op = comp::OP_REPEAT; int8_t arg = 0;
-        if (p.prime) {
-            const form::Section &S = F.sec[p.sec]; op = S.dev_op; arg = S.dev_arg;
-            if (S.dev_auto) {   /* keyed by (seed, letter): every A' of every pass the same */
-                const int pick = (int)(form::draw(F.seed, p.sec, form::L_PRIME, 0) * 4);
-                op = pick == 0 ? comp::OP_SEQ : pick == 1 ? comp::OP_INVERT : pick == 2 ? comp::OP_RETRO : comp::OP_ROTATE;
-                arg = pick == 0 ? (int8_t)((form::draw(F.seed, p.sec, form::L_PRIME, 1) < 0.5 ? -1 : 1) * (1 + std::lround(2 * F.vary)))
-                    : pick == 3 ? (int8_t)std::lround(len * F.vary / 2) : 0;
-            }
-        }
-        n = comp::develop(a, n, len, op, arg, len, b, 64, nullptr);
-        n = comp::develop(b, n, len, m.chain[loop % m.nchain].op, m.chain[loop % m.nchain].arg, len, a, 64, nullptr);
-        for (auto &x : R.mdev) x.len = 0;
-        for (int j = 0; j < n; j++) R.mdev[a[j].start] = a[j];   /* start < len: develop clips to the phrase */
-        R.mcad = -1;
-        if (!m.cadence || loop != loops - 1 || steps < 0) return;
-        for (int j = len - 1; j >= 0; j--) {
-            const long long nj = loop * len + j; if (nj >= steps - m.breath || !R.mdev[j].len) continue;
-            const long long bj = p.start_bar + nj * stride / 16;
-            if (!mel_plays(F, P.st[R.mdev[j].tag], bj, j, loop, loops, form::at(F, bj).fill)) continue;
-            const bool root = m.cadence == 1 || (m.cadence == 3 && (p.idx == F.n - 1 || F.order[p.idx + 1] == form::A));   /* auto: root before A or at the form's end */
-            R.mdev[j].deg = root ? 0 : 2; R.mcad = j; break;
-        }
+    /* seq 1: a prime's op (repeat for a section that is not one); "auto" is keyed by (seed, letter): every A' of every pass the same */
+    static void mel_prime(const form::Cfg &F, const form::Pos &p, int len, uint8_t &op, int8_t &arg) {
+        op = comp::OP_REPEAT; arg = 0;
+        if (!p.prime) return;
+        const form::Section &S = F.sec[p.sec]; op = S.dev_op; arg = S.dev_arg;
+        if (!S.dev_auto) return;
+        const int pick = (int)(form::draw(F.seed, p.sec, form::L_PRIME, 0) * 4);
+        op = pick == 0 ? comp::OP_SEQ : pick == 1 ? comp::OP_INVERT : pick == 2 ? comp::OP_RETRO : comp::OP_ROTATE;
+        arg = pick == 0 ? (int8_t)((form::draw(F.seed, p.sec, form::L_PRIME, 1) < 0.5 ? -1 : 1) * (1 + std::lround(2 * F.vary)))
+            : pick == 3 ? (int8_t)std::lround(len * F.vary / 2) : 0;
+    }
+    /* a loop's length after an op, as comp::develop gives it (outL): augment doubles (<= 64), every other op keeps it */
+    static int dev_len(uint8_t op, int L) { return op == comp::OP_AUGMENT ? std::min(2 * L, comp::DEVELOP_MAX) : L; }
+    /* seq 1: chain entry k's loop - pattern P by the prime's op, then by chain[k] - into out by step (len 0 a rest); its length */
+    static int mel_develop(const MelCfg &m, const MelPat &P, uint8_t pop, int8_t parg, int k, comp::MNote *out) {
+        comp::MNote a[64], b[64]; int n = 0, L1 = P.len, L2 = P.len;
+        for (int i = 0; i < P.len; i++) if (P.st[i].d >= 0) { comp::MNote &x = a[n++]; x = comp::MNote{}; x.deg = P.st[i].d; x.oct = P.st[i].o; x.start = (uint8_t)i; x.len = 1; x.tag = (uint8_t)i; }
+        n = comp::develop(a, n, P.len, pop, parg, comp::DEVELOP_MAX, b, 64, &L1);
+        n = comp::develop(b, n, L1, m.chain[k].op, m.chain[k].arg, comp::DEVELOP_MAX, a, 64, &L2);
+        for (int j = 0; j < 64; j++) out[j].len = 0;
+        for (int j = 0; j < n; j++) out[a[j].start] = a[j];   /* start < L2 <= 64: develop clips to the phrase */
+        return L2;
+    }
+    /* seq 1: where step n of an occurrence falls: loops follow the chain cycle (each entry's loop as long as its op makes it) */
+    struct MelLoop { long long loop, n0; int i, k; };
+    static MelLoop mel_loop(long long n, const int *Lk, int nk, int cycle) {
+        const long long c = n / cycle; int r = (int)(n % cycle), k = 0, pre = 0;
+        while (r >= pre + Lk[k]) pre += Lk[k++];
+        return MelLoop{ c * nk + k, c * cycle + pre, r - pre, k };
     }
     /* seq 1, a Melody point with a form: its step from the transport (tick k = ticks - 1) and the form, every draw seeded */
     void melody_grid(Rhythm &R, double time, int stride) {
@@ -2719,20 +2719,37 @@ struct Piece : Device {
         int pat = F.sec[p.sec].pat;
         if (pat == form::PAT_PREV) pat = F.sec[p.prev_sec].pat;   /* F: the section before (never F itself) */
         if (pat < 0) return;
-        const MelPat &P = m.pat[pat]; const int len = P.len;
+        const MelPat &P = m.pat[pat];
+        uint8_t pop; int8_t parg; mel_prime(F, p, P.len, pop, parg);
+        const int Lb = dev_len(pop, P.len); int Lk[8], cycle = 0;
+        for (int c = 0; c < m.nchain; c++) { Lk[c] = dev_len(m.chain[c].op, Lb); cycle += Lk[c]; }
         const bool endless = p.bars == 0;                          /* form off: one endless A - no last loop, cadence or breath */
         const long long steps = endless ? -1 : (16LL * p.bars + stride - 1) / stride;
-        const int loops = endless ? 0x7FFFFFFF : (int)((steps + len - 1) / len);
         if (!endless && n >= steps - m.breath) return;
-        const long long loop = n / len; const int i = (int)(n % len);
-        const long long key = 16 * p.start_bar + loop * len * stride;
-        if (R.g0 != key) { R.g0 = key; melody_develop(R, p, P, loop, loops, steps, stride); }
-        const comp::MNote &x = R.mdev[i]; if (!x.len) return;
+        const int loops = endless ? 0x7FFFFFFF : (int)(mel_loop(steps - 1, Lk, m.nchain, cycle).loop + 1);
+        const MelLoop L = mel_loop(n, Lk, m.nchain, cycle);
+        const long long key = 16 * p.start_bar + L.n0 * stride;   /* the loop's first tick: a pure function, so a join develops the same */
+        if (R.g0 != key) { R.g0 = key; mel_develop(m, P, pop, parg, L.k, R.mdev); }
+        if (m.cadence && !endless && R.gocc != p.start_bar) {    /* once per occurrence: the last step that sounds */
+            R.gocc = p.start_bar; R.ncad = -1;
+            comp::MNote t[64]; long long q = steps - m.breath - 1;
+            for (int tries = 0; q >= 0 && tries < 8 && R.ncad < 0; tries++) {   /* ponytail: 8 loops back; a longer silent run ends with no cadence */
+                const MelLoop Q = mel_loop(q, Lk, m.nchain, cycle); mel_develop(m, P, pop, parg, Q.k, t);
+                for (; q >= Q.n0 && R.ncad < 0; q--) {
+                    const int i = (int)(q - Q.n0); if (!t[i].len) continue;
+                    const long long bq = p.start_bar + q * stride / 16;
+                    if (mel_plays(F, P.st[t[i].tag], bq, i, Q.loop, loops, form::at(F, bq).fill)) R.ncad = q;
+                }
+            }
+        }
+        const comp::MNote &x = R.mdev[L.i]; if (!x.len) return;
         MelStep st = P.st[x.tag];
-        if (!mel_plays(F, st, bar, i, loop, loops, p.fill)) return;
+        if (!mel_plays(F, st, bar, L.i, L.loop, loops, p.fill)) return;
         st.d = x.deg;
+        const bool cad = m.cadence && !endless && n == R.ncad;
+        if (cad) st.d = (m.cadence == 1 || (m.cadence == 3 && (p.idx == F.n - 1 || F.order[p.idx + 1] == form::A))) ? 0 : 2;   /* auto: root before A or at the form's end */
         form::Stream vs{ F.seed, bar, form::L_VARY, (int)(k % 16) * 8 };   /* a step's own draws within its bar */
-        fire_melody(R, time, div_seconds(r.div, patch.tempo) * stride, st, i, true, i == R.mcad, vs);
+        fire_melody(R, time, div_seconds(r.div, patch.tempo) * stride * x.len, st, L.i, true, cad, vs);   /* an augmented note holds its steps */
     }
     static double stretch_rate(double a) { a = a < 0 ? 0 : (a > 1 ? 1 : a); return 1 - a * 0.85; }
     void rhythm_step(double time) {
@@ -2907,7 +2924,7 @@ struct Piece : Device {
         for (int h = 0; h < FS_MAX_VOICES; h++) {
             auto &op = in.r[h]; Rhythm &R = rh[h];
             if (op.op == 1) {
-                R.used = true; R.dying = false; R.cfg = op.cfg; R.grains = op.grains; R.melody = op.melody; R.mstep = 0; R.g0 = -1; for (auto &k : R.trk) k = Trk{};
+                R.used = true; R.dying = false; R.cfg = op.cfg; R.grains = op.grains; R.melody = op.melody; R.mstep = 0; R.g0 = R.gocc = -1; for (auto &k : R.trk) k = Trk{};
                 R.lvl = 0; R.gmi = R.gmn = 0; R.cr = ChordRes(); R.opos = 0; R.mix_s = -1;
                 R.eq.init(sr); for (int k = 0; k < 5; k++) R.eq.set(k, R.cfg.eq[k][0], R.cfg.eq[k][1], R.cfg.eq[k][2]);
                 R.tick = 0; R.step = 0; R.live = false; R.bars = 0; R.sentence_idx = 0; R.fx_ready = false;
@@ -2916,7 +2933,7 @@ struct Piece : Device {
                 init_hits(R, false);
                 for (auto &hs : R.hit) { for (auto &pv : hs.pv) pv.on = false; hs.gp_on = false; for (auto &g : hs.gs) g.on = false; }
             } else if (op.op == 3 && R.used && !R.dying) {
-                R.cfg = op.cfg; R.fx_ready = false; R.g0 = -1;
+                R.cfg = op.cfg; R.fx_ready = false; R.g0 = R.gocc = -1;
                 for (int k = 0; k < 5; k++) R.eq.set(k, R.cfg.eq[k][0], R.cfg.eq[k][1], R.cfg.eq[k][2]);
                 R.gain.p.linearRampTo(rhythm_level(R, h), 0.35, now);
             } else if (op.op == 2 && R.used && !R.dying) {
