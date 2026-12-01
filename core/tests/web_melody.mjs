@@ -117,6 +117,15 @@ try {
   await open();
   const opened = await R();
   check("A-2: opening the panel with its strip wrote nothing", oldOnly(opened) && await ev("!!document.querySelector('#rp-body .seq-strip')"), opened);
+  /* final review N3, A-2: breath to 0 and cadence to "off" through their real events reach commitNew's "nothing changed" branch */
+  await ev("(function(){ var i = document.querySelector('#rp-body input[data-k=breath]'); i.value = 0; i.dispatchEvent(new Event('input', { bubbles: true })); return 0; })()"); await sleep(200);
+  await ev("(function(){ var c = document.querySelector('#rp-body select[data-k=cadence]'); c.value = 'off'; c.dispatchEvent(new Event('change', { bubbles: true })); return 0; })()"); await sleep(300);
+  const n3 = await R();
+  check("A-2: breath 0 and cadence off on an old point: the rhythm unchanged, no form, no melody.cadence", JSON.stringify(n3) === JSON.stringify(opened) && !("form" in n3) && !("cadence" in n3.melody), n3.form || n3.melody.cadence);
+  /* final review m5: Delete on a panel control (Generate) never deletes the point */
+  await ev("[].filter.call(document.querySelectorAll('#rp-body .melgen button'), function (b) { return b.textContent === 'Generate'; })[0].focus(), 0");
+  await key("Delete", "Delete", 46);
+  check("Delete with Generate focused: the point is still there, still selected", await ev(`__fa.features().some(function (f) { return f.properties.id === ${JSON.stringify(id)}; }) && fsListen.selected() === ${JSON.stringify(id)}`), null);
   /* fix round 1, A-2: a new control pressed at its current default writes nothing (no form, no cadence) */
   await click("#rp-body .seq-fill button", 0); await sleep(400);
   await click("#rp-body .melgrid .mc.on", 0); await sleep(400);

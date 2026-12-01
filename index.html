@@ -6107,6 +6107,11 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
     renderRhythmPanel();
     if (fk) { var e = document.querySelector('#rp-body [data-fk="' + fk + '"]'); if (e) { e.focus(); } }
   }
+  /* Delete/Backspace on any control in the Melody panel stays in the panel (cells, chips and chain ops clear with it; the page's
+     Delete would remove the point). Text fields still edit: only the page's handler is kept from hearing it. */
+  $("#rp-body").addEventListener("keydown", function (e) {
+    if ((e.key === "Delete" || e.key === "Backspace") && feature(selected) && modeOf(feature(selected)) === "melody") { e.stopPropagation(); }
+  });
   /* one Ctrl+Z undoes a generation (as the composing dock's Generate) */
   document.addEventListener("keydown", function (e) {
     if (!melUndo || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "z") { return; }
