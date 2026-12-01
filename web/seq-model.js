@@ -19,6 +19,12 @@
   });
   var CADENCES = ["off", "root", "fifth", "auto"];
   var NCOND = CONDS.length;
+  /* the core's read ranges [lo, hi]: form_of's clampd (form.hpp) and rhythm_of's melody num() (piece.cpp); the test parses both */
+  var RANGES = { fill: [0, 8], vary: [0, 1], bars: [1, 16], density: [0, 2], pat: [-1, 2], scene: [0, 3], glide: [0, 16],
+    len: [1, 64], breath: [0, 4], p: [0, 100], c: [0, 255] };
+  /* order tokens and form bars: form.hpp ORDER_MAX / FORM_BARS_MAX (parsed); chain 8 and pats 2: piece.cpp rhythm_of's
+     "n < 8" and "i < 2" loops (not parsed) */
+  var LIMITS = { order: 16, formBars: 256, chain: 8, pats: 2 };
   var PRESETS = [["AABA", "A A B A"], ["ABAB", "A B A B"], ["ABAC", "A B A C"], ["A A′ B", "A A' B"], ["ABACA", "A B A C A"]];
   PRESETS = PRESETS.map(function (p) { return { label: p[0], order: p[1] }; })
     .concat(PRESETS.map(function (p) { return { label: p[0] + " + fill + break", order: p[1] + " F X" }; }));
@@ -26,7 +32,8 @@
   function num(v) { return typeof v === "number" && isFinite(v); }
   function obj(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
   function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
-  function clampd(o, k, def, lo, hi) { return num(o[k]) ? clamp(o[k], lo, hi) : def; }   /* form::clampd */
+  function clampd(o, k, def) { return num(o[k]) ? clamp(o[k], RANGES[k][0], RANGES[k][1]) : def; }   /* form::clampd */
+  function rng01(k, v) { return clamp(v, RANGES[k][0], RANGES[k][1]); }
   function opIndex(name) { for (var k = 0; k < OPS.length; k++) { if (OPS[k].id === name) { return k; } } return -1; }
   function clampArg(op, a) { var o = OPS[op]; if (!num(a)) { a = o.min > 0 ? o.min : 0; } return Math.trunc(clamp(a, o.min, o.max)); }
   function u32(s) { return (Math.trunc(s) % 4294967296) >>> 0; }
@@ -34,7 +41,7 @@
   /* order: letters A B C F X, ' or U+2032 after one = prime; anything else ignored; <= 16 tokens; empty = ["A"] */
   function parseOrder(str) {
     var o = typeof str === "string" ? str : "", out = [], i;
-    for (i = 0; i < o.length && out.length < 16; i++) {
+    for (i = 0; i < o.length && out.length < LIMITS.order; i++) {
       if (LET.indexOf(o[i]) < 0) { continue; }
       var pr = o[i + 1] === "'" || o[i + 1] === "′";
       out.push(o[i] + (pr ? "'" : ""));
@@ -53,17 +60,17 @@
     c.present = true;
     c.on = j.on === true;
     c.seed = num(j.seed) ? u32(j.seed) : 1;
-    var f = clampd(j, "fill", 0, 0, 8); c.fill = f >= 8 ? 8 : f >= 4 ? 4 : 0;
-    c.vary = clampd(j, "vary", 0.5, 0, 1);
+    var f = clampd(j, "fill", 0); c.fill = f >= 8 ? 8 : f >= 4 ? 4 : 0;
+    c.vary = clampd(j, "vary", 0.5);
     if (obj(j.sections)) {
       c.sec.forEach(function (t, i) {
         var o = j.sections[LET[i]], d;
         if (!obj(o)) { return; }
-        t.bars = Math.trunc(clampd(o, "bars", t.bars, 1, 16));
-        t.density = clampd(o, "density", t.density, 0, 2);
-        if (num(o.pat)) { t.pat = Math.trunc(clamp(o.pat, -1, 2)); }
-        if (num(o.scene)) { t.scene = Math.trunc(clamp(o.scene, 0, 3)); }
-        t.glide = Math.trunc(clampd(o, "glide", t.glide, 0, 16));
+        t.bars = Math.trunc(clampd(o, "bars", t.bars));
+        t.density = clampd(o, "density", t.density);
+        if (num(o.pat)) { t.pat = Math.trunc(rng01("pat", o.pat)); }
+        if (num(o.scene)) { t.scene = Math.trunc(rng01("scene", o.scene)); }
+        t.glide = Math.trunc(clampd(o, "glide", t.glide));
         if (o.dev !== undefined) {
           d = o.dev;
           var op = Array.isArray(d) && typeof d[0] === "string" ? opIndex(d[0]) : -1;
@@ -78,7 +85,7 @@
     c.prime = tok.map(function (t) { return t.length > 1; });
     c.n = 0; c.bars = 0;
     for (var i = 0; i < tok.length; i++) {   /* total <= 256 bars: the last sections dropped */
-      if (i && c.bars + c.sec[c.order[i]].bars > 256) { break; }
+      if (i && c.bars + c.sec[c.order[i]].bars > LIMITS.formBars) { break; }
       c.bars += c.sec[c.order[i]].bars; c.n++;
     }
     c.order.length = c.prime.length = c.n;
@@ -112,16 +119,15 @@
   /* a step [d, s, o, acc, p, c]: p and c as the core reads them, dropped at 100 / 0; the first four fields as written */
   function cleanStep(x) {
     if (!Array.isArray(x) || x.length <= 4) { return x; }
-    var p = num(x[4]) ? Math.trunc(clamp(x[4], 0, 100)) : 100, c = num(x[5]) ? Math.trunc(clamp(x[5], 0, 255)) : 0;
+    var p = num(x[4]) ? Math.trunc(rng01("p", x[4])) : 100, c = num(x[5]) ? Math.trunc(rng01("c", x[5])) : 0;
     if (c >= NCOND) { c = 0; }
     return x.slice(0, 4).concat(c ? [p, c] : p !== 100 ? [p] : []);
   }
   function cleanSteps(st) { return Array.isArray(st) ? st.map(cleanStep) : st; }
-  function cleanLen(v) { return num(v) ? Math.trunc(clamp(v, 1, 64)) : 16; }
+  function cleanLen(v) { return num(v) ? Math.trunc(rng01("len", v)) : 16; }
   /* rhythm.melody's new keys; returns [the melody, anything new left] */
   function cleanMelody(m) {
     var out = {}, k, nw = false;
-    for (k in m) { if (["len", "pats", "chain", "cadence", "breath", "seed", "kept", "steps"].indexOf(k) < 0) { out[k] = m[k]; } }
     if (m.steps !== undefined) {
       out.steps = cleanSteps(m.steps);
       nw = Array.isArray(out.steps) && out.steps.some(function (x) { return Array.isArray(x) && x.length > 4; });
@@ -129,24 +135,21 @@
     var len = cleanLen(m.len);
     if (len !== 16) { out.len = len; }
     if (Array.isArray(m.pats) && m.pats.length) {   /* a non-object entry is a pattern of rests, as {} */
-      out.pats = m.pats.slice(0, 2).map(function (o) {
-        var q = {};
-        if (!obj(o)) { return q; }
-        if (cleanLen(o.len) !== 16) { q.len = cleanLen(o.len); }
-        if (o.steps !== undefined) { q.steps = cleanSteps(o.steps); }
-        return q;
+      out.pats = m.pats.slice(0, LIMITS.pats).map(function (o) {
+        if (!obj(o)) { return {}; }
+        return inOrder(o, { len: cleanLen(o.len) !== 16 ? cleanLen(o.len) : undefined, steps: o.steps !== undefined ? cleanSteps(o.steps) : undefined });
       });
     }
     if (Array.isArray(m.chain)) {
       var ch = [];
       m.chain.forEach(function (x) {
         var op = Array.isArray(x) && typeof x[0] === "string" ? opIndex(x[0]) : -1;
-        if (op >= 0 && ch.length < 8) { ch.push([OPS[op].id, clampArg(op, num(x[1]) ? x[1] : NaN)]); }
+        if (op >= 0 && ch.length < LIMITS.chain) { ch.push([OPS[op].id, clampArg(op, num(x[1]) ? x[1] : NaN)]); }
       });
       if (ch.length && JSON.stringify(ch) !== JSON.stringify(melodyDefaults().chain)) { out.chain = ch; }
     }
     if (CADENCES.indexOf(m.cadence) > 0) { out.cadence = m.cadence; }
-    var br = num(m.breath) ? Math.trunc(clamp(m.breath, 0, 4)) : 0;
+    var br = num(m.breath) ? Math.trunc(rng01("breath", m.breath)) : 0;
     if (br) { out.breath = br; }
     if (num(m.seed)) { out.seed = u32(m.seed); }
     if (Array.isArray(m.kept)) {
@@ -154,8 +157,16 @@
       if (kp.length) { out.kept = kp; }
     }
     ["len", "pats", "chain", "cadence", "breath", "seed", "kept"].forEach(function (q) { if (out[q] !== undefined) { nw = true; } });
-    return [out, nw];
+    MEL_NEW.forEach(function (q) { if (!(q in out)) { out[q] = undefined; } });   /* at its default: dropped */
+    return [inOrder(m, out), nw];
   }
+  /* src's keys in src's order: a key of vals replaces its value (dropped when vals holds it as undefined), the rest copied */
+  function inOrder(src, vals) {
+    var out = {}, k;
+    for (k in src) { if (!(k in vals)) { out[k] = src[k]; } else if (vals[k] !== undefined) { out[k] = vals[k]; } }
+    return out;
+  }
+  var MEL_NEW = ["len", "pats", "chain", "cadence", "breath", "seed", "kept"];
   function sameDev(a, b) { return a.devAuto === b.devAuto && (a.devAuto || (a.devOp === b.devOp && a.devArg === b.devArg)); }
   /* rhythm.form minus everything at its default; null when nothing but the seed is left */
   function cleanForm(j) {
@@ -176,25 +187,30 @@
     });
     if (Object.keys(ss).length) { out.sections = ss; }
     Object.keys(out).forEach(function (k) { if (k !== "seed") { nw = true; } });
-    return { form: out, nw: nw };
+    var o = {};
+    for (var k in j) { if (out[k] !== undefined) { o[k] = out[k]; } }   /* the stored order (keys the core ignores go) */
+    return { form: o, nw: nw };
   }
   /* what to store: old keys exactly as given, new keys only off their default (A-2). The form goes when it is off and nothing new
      is left (the device's own new keys count: kind "melody" | "hits" | "grains"). Never mutates rhythm. */
   function clean(rhythm, kind) {
-    var r = obj(rhythm) ? rhythm : {}, out = {}, k, nw = false;
-    for (k in r) { if (k !== "form") { out[k] = r[k]; } }
+    var r = obj(rhythm) ? rhythm : {}, vals = {}, nw = false;
     if (obj(r.melody)) {
       var m = cleanMelody(r.melody);
-      out.melody = m[0];
+      vals.melody = m[0];
       if (kind === "melody") { nw = m[1]; }
     }
     var f = cleanForm(r.form);
-    if (f && (f.nw || nw)) { out.form = f.form; }
-    return out;
+    vals.form = f && (f.nw || nw) ? f.form : undefined;
+    return inOrder(r, vals);
   }
-  /* the form, made the first time a new control leaves its default: a fresh seed */
+  /* the form, made the first time a new control leaves its default: a fresh seed, and the melody's cadence auto if unset.
+     Only when the form is made: a cadence later set to "off" is stored as absent and must stay off. */
   function ensureForm(rhythm) {
-    if (!obj(rhythm.form)) { rhythm.form = { seed: 1 + Math.floor(Math.random() * 2147483648) }; }
+    if (!obj(rhythm.form)) {
+      rhythm.form = { seed: 1 + Math.floor(Math.random() * 2147483648) };
+      if (obj(rhythm.melody) && rhythm.melody.cadence === undefined) { rhythm.melody.cadence = "auto"; }   /* spec: auto when a form is made */
+    }
     return rhythm.form;
   }
 
@@ -220,7 +236,7 @@
         mv = back ? -back : (r() < 0.8 ? 1 : 2) * (r() < 0.5 ? -1 : 1);
         back = Math.abs(mv) === 2 ? Math.sign(mv) : 0;
         if (cur + mv < 0 || cur + mv > top) { mv = -mv; back = -back; }
-        cur += mv;
+        cur = clamp(cur + mv, 0, top);   /* a leap reflected off both walls (top 2, from 1): stays a step inside */
         if (cur > m - 1 - j) { cur = m - 1 - j; back = 0; }   /* the root stays reachable by steps (the last one before was <= m - j) */
       }
       out.push(cur);
@@ -251,8 +267,8 @@
   }
 
   function freeze(o) { Object.freeze(o); Object.keys(o).forEach(function (k) { if (o[k] && typeof o[k] === "object" && !Object.isFrozen(o[k])) { freeze(o[k]); } }); return o; }
-  [SECTIONS, CONDS, OPS, CADENCES, PRESETS].forEach(freeze);
-  var api = { SECTIONS: SECTIONS, CONDS: CONDS, OPS: OPS, CADENCES: CADENCES, PRESETS: PRESETS, PAT_PREV: PAT_PREV, SCENE_PREV: SCENE_PREV,
+  [SECTIONS, CONDS, OPS, CADENCES, PRESETS, RANGES, LIMITS].forEach(freeze);
+  var api = { SECTIONS: SECTIONS, CONDS: CONDS, OPS: OPS, CADENCES: CADENCES, PRESETS: PRESETS, PAT_PREV: PAT_PREV, SCENE_PREV: SCENE_PREV, RANGES: RANGES, LIMITS: LIMITS,
     parseOrder: parseOrder, fmtOrder: fmtOrder, formOf: formOf, formAt: formAt, melodyDefaults: melodyDefaults, clean: clean,
     ensureForm: ensureForm, generatePhrase: generatePhrase };
   if (typeof module === "object" && module.exports) { module.exports = api; } else { root.FsSeqModel = api; }

@@ -43,6 +43,15 @@ test("the tables are the core's: COND_NAMES, OP_NAMES, arg ranges, cadences, the
       [+r[1], f32(+r[2]), v(r[3]), v(r[4]), +r[5], r[6] === "true", v(r[7]), +r[8]], s.id);
   });
   assert.equal(M.PAT_PREV, -2); assert.equal(M.SCENE_PREV, 255);
+  /* the read ranges: form_of's clampd and rhythm_of's melody num() */
+  const fr = [...hpp.matchAll(/clampd\((?:j|o), "(\w+)", [^,]+, ([-\d.]+), ([-\d.]+)\)/g)].map(m => [m[1], [+m[2], +m[3]]]);
+  assert.equal(fr.length, 7);
+  const mr = [...piece.matchAll(/num\((?:\w+->get\("(len|breath)"\)|x->at\(([45])\)), [-\d.]+, ([-\d.]+), ([-\d.]+)\)/g)]
+    .map(m => [m[1] || (m[2] === "4" ? "p" : "c"), [+m[3], +m[4]]]);
+  assert.equal(mr.length, 4);
+  assert.deepEqual(Object.fromEntries(fr.concat(mr)), M.RANGES);
+  const lim = /ORDER_MAX = (\d+), FORM_BARS_MAX = (\d+);/.exec(hpp);
+  assert.deepEqual([M.LIMITS.order, M.LIMITS.formBars], [+lim[1], +lim[2]]);
   assert.ok(Object.isFrozen(M.SECTIONS) && Object.isFrozen(M.SECTIONS[0]) && Object.isFrozen(M.OPS));
 });
 
@@ -87,16 +96,22 @@ test("formAt is form::at: the Task 2 table", () => {
 
 test("clean: an old point stays old (A-2), new keys only when off their default", () => {
   const r = oldRhythm(), before = JSON.stringify(r);
+  const same = (x, kind) => assert.equal(JSON.stringify(M.clean(x, kind)), JSON.stringify(x));   /* byte for byte: key order kept */
   assert.deepEqual(M.clean(r, "melody"), r);
   assert.equal(JSON.stringify(r), before);   /* never mutates */
-  const withForm = oldRhythm(); M.ensureForm(withForm);
-  assert.ok(withForm.form.seed >= 1 && withForm.form.seed <= 2 ** 31 && Number.isInteger(withForm.form.seed));
-  assert.deepEqual(M.clean(withForm, "melody"), r);   /* a form with nothing new in it goes */
+  for (const kind of ["melody", "hits", "grains", undefined]) same(r, kind);
+  /* unknown keys in odd places, a melody with keys around steps, an old grains block */
+  const odd = { zz: 1, on: true, melody: { foo: 2, steps: [[0, 1, 0, 1], [-1, 0, 0, 0]], bar: [3], lo: "48" }, steps: 64,
+    grains: { pulses: 11, x: null, offset: 0.15 }, voices: page.defaultRhythm().voices, last: "x" };
+  same(odd, "melody"); same(odd, "grains"); same({ melody: { gate: 0.8, steps: [] } }, "melody");
+  const noForm = oldRhythm(); noForm.form = { seed: 5 };
+  assert.equal(JSON.stringify(M.clean(noForm, "melody")), before);   /* a form with nothing new in it goes */
   /* defaults written out are dropped */
   const d = oldRhythm(); Object.assign(d.melody, M.melodyDefaults());
   d.melody.steps = d.melody.steps.map(s => s.concat([100, 0]));
   d.form = { seed: 3, on: false, fill: 0, vary: 0.5, order: "A", sections: { A: { bars: 4, density: 1 }, F: { dev: ["repeat", 0] } } };
   assert.deepEqual(M.clean(d, "melody"), r);
+  assert.equal(JSON.stringify(M.clean(d, "melody")), before);
   /* F's pat "the section before" is only its absence: the core clamps a stored pat to -1..2, so -2 reads as a rest */
   assert.equal(M.formOf({ sections: { F: { pat: -2 } } }).sec[3].pat, -1);
   /* a non-default len keeps; the form stays then */
@@ -150,7 +165,14 @@ test("presets parse and each has a + fill + break twin", () => {
   M.PRESETS.slice(5).forEach(p => assert.deepEqual(M.parseOrder(p.order).slice(-2), ["F", "X"]));
 });
 
-test("ensureForm adds a seed once", () => {
+test("ensureForm adds a seed once, and the melody's cadence auto when unset (ruling)", () => {
+  const w = oldRhythm(); M.ensureForm(w);
+  assert.ok(w.form.seed >= 1 && w.form.seed <= 2 ** 31 && Number.isInteger(w.form.seed));
+  assert.equal(w.melody.cadence, "auto");
+  const c = M.clean(w, "melody");
+  assert.equal(c.melody.cadence, "auto"); assert.deepEqual(c.form, { seed: w.form.seed });   /* the cadence is new: the form stays */
+  const off = oldRhythm(); off.melody.cadence = "root"; M.ensureForm(off); assert.equal(off.melody.cadence, "root");
+  const again = oldRhythm(); again.form = { seed: 4 }; M.ensureForm(again); assert.equal(again.melody.cadence, undefined);   /* only when made */
   const r = {}, f = M.ensureForm(r);
   assert.equal(r.form, f); assert.deepEqual(Object.keys(f), ["seed"]);
   assert.equal(M.ensureForm(r), f);
@@ -180,6 +202,10 @@ test("generatePhrase: golden, deterministic, the phrase rules over 100 seeds", (
     assert.ok([a, b, c].every(n => n.every(s => s[0] <= 4 && s[1] >= 0 && s[1] < 3)));
     assert.ok(A.steps.every((s, i) => s[0] < 0 || s[3] === (i % 4 === 0 ? 1 : 0)), "downbeats accented");
     assert.equal(chain.length, 4);
+  }
+  for (let seed = 1; seed <= 5000; seed++) {   /* C stays on degrees 0..2 (−1 would be a rest in the core) */
+    const C = M.generatePhrase(seed, { slices: 8, len: 16 }).C;
+    assert.ok(C.steps.every(s => s[0] === -1 ? s[2] === 0 : s[0] >= 0 && s[0] <= 2 && s[2] === 1), "C in range " + seed);
   }
   assert.equal(notes(M.generatePhrase(5, { slices: 8, len: 1 }).A)[0][0], 0);
   assert.equal(M.generatePhrase(5, { slices: 8, len: 64 }).A.steps.length, 64);
