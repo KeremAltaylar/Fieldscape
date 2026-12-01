@@ -10,3 +10,5 @@
  Rhythm (4 hits attached) 1440x900: page 0, scroll 0, spill 0, ends 707 (free 193) | 1024x700: page 0, **#rp-body scrolls 15 px, spill 6.7 px (section.hitcard)**, ends 707 (free −7) — pre-existing; Part 2's "not worse" is ≤ 15 / ≤ 6.7
  Grains  1440x900: page 0, scroll 0, spill 0, ends 610 (free 290) | 1024x700: page 0, scroll 0, spill 0, ends 610 (free 90)
  Mock (design/seq/melody-mock.html, 9 frames x 2 sizes): every frame scroll 0, spill 0 (columns, strip, chips, popovers, header), nothing past the screen; free 1440x900 ≥ 229 (popover open) / 291, 1024x700 ≥ 29 (step popover open) / 69 (Line column). Contrast: all enabled text ≥ 4.75:1 (lowest: '·' rest marks), disabled pages / dev stepper 3.27–3.94:1.
+
+2026-12-01 Part 1 Task 9 — Kerem approved the Melody mock: "yes" (to the 5 questions with the defaults: chip "A 4" enough; hatching/dot step marks, no extra row; Generate in the header beside the strip; strip shown dimmed with no recording; chain wraps at 1024). Kerem also restored Supabase.
