@@ -763,6 +763,24 @@ static void test_seq() {
                 assert(c <= 4 && (b < 2 || std::fabs(d) <= 1) && rms(t) > -60);
             } }
     }
+    {   /* seq melody form live (Part 1 Task 6): fs_piece_form - order index, bar in section, pass, step - at each bar's middle */
+        const double SR = 48000, SIX = 60.0 / 90 / 4, BAR = 16 * SIX; const int B = 128; const double PI2 = 2 * 3.141592653589793;
+        fs_device *pc = fs_create("piece"); fs_prepare(pc, (float)SR, B); unsigned seed = 11; fs_piece_test_hooks(pc, fixed_draw, &seed, nullptr, nullptr);
+        const int r = fs_piece_add_route(pc, "{\"version\":17,\"key\":50,\"tempo\":90,\"prog\":[{\"r\":0,\"q\":\"m7\"}],\"voice\":{\"on\":false},\"sect\":{\"on\":false},\"v3\":{\"on\":false},\"bed\":{\"on\":false},\"zones\":{\"on\":false},\"rfx\":{\"drive\":0,\"delayWet\":0,\"revWet\":0,\"cutoff\":20000}}");
+        const int h = fs_piece_rhythm_add(pc, R"({"melody":{"vary":0,"slices":[[2.2,0.6,220]],"len":4,"steps":[[0,0,0,0,100,0],[1,0,0,0,100,0],[2,0,0,0,100,0],[3,0,0,0,100,0]]},"form":{"on":true,"order":"A B","sections":{"A":{"bars":2},"B":{"bars":2}}}})", 2);
+        const int n = (int)(4 * SR); short *q = fs_alloc_i16(n); for (int i = 0; i < n; i++) q[i] = (short)(12000 * std::sin(PI2 * 220.0 * i / SR));
+        fs_piece_rhythm_source(pc, h, 0, 1, n, q); fs_piece_rhythm_gain(pc, h, 1);
+        const int g = fs_piece_rhythm_add(pc, "{}", 0);   /* a point with no form */
+        float o[4], gone[4]; int got[6][4], b = 0;
+        for (int blk = 0; b < 6; blk++) {
+            fs_piece_walk(pc, r, 0.3, 0); fs_process(pc, B);
+            if (blk * B / SR >= (b + 0.5) * BAR) { assert(fs_piece_form(pc, h, o) == 1); for (int i = 0; i < 4; i++) got[b][i] = (int)o[i]; b++; }
+        }
+        const int idx[6] = { 0, 0, 1, 1, 0, 0 }, bin[6] = { 0, 1, 0, 1, 0, 1 }, pas[6] = { 0, 0, 0, 0, 1, 1 };
+        for (int k = 0; k < 6; k++) assert(got[k][0] == idx[k] && got[k][1] == bin[k] && got[k][2] == pas[k] && got[k][3] >= 0 && got[k][3] < 16);
+        assert(fs_piece_form(pc, g, gone) == 0 && fs_piece_form(pc, 99, gone) == -1);
+        fs_destroy(pc);
+        std::printf("seq melody form live: order A B x2 bars - index 0 0 1 1 0 0, bar 0 1 0 1 0 1, pass 0 0 0 0 1 1; no form -> 0, no handle -> -1\n"); }
 }
 int main(int argc, char **argv) {
     if (argc > 1 && !std::strcmp(argv[1], "seq")) { test_seq(); std::printf("core ok (seq only)\n"); return 0; }

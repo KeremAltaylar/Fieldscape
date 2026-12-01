@@ -691,7 +691,8 @@ struct Rhythm {
     int mstep = 0;                    /* Melody: the step of its line playing next (0..len-1, whatever the rhythm's steps) */
     long long g0 = -1;                /* seq 1, grid Melody: the tick its developed loop (mdev) starts on; -1 none yet */
     comp::MNote mdev[64];             /* that loop by step (len 0: a rest): the pattern after the prime and the chain */
-    long long gocc = -1, ncad = -1;   /* the occurrence (its start bar) whose cadence step ncad (-1 none) was found */
+    float fpos[4] = {};               /* seq 1, grid Melody: order index, bar in section, pass, step - for fs_piece_form */
+    long long gocc = -1, ncad = -1;  /* the occurrence (its start bar) whose cadence step ncad (-1 none) was found */
     RhythmCfg cfg;
     Ctl gain;
     float host_g = 0;                 /* the level the walk last gave it, before any solo */
@@ -2714,6 +2715,7 @@ struct Piece : Device {
         const long long k = ticks - 1, bar = k / 16;
         const form::Pos p = form::at(F, bar);
         const long long rel = k - 16 * p.start_bar;
+        R.fpos[0] = (float)p.idx; R.fpos[1] = (float)p.bar_in; R.fpos[2] = (float)p.pass;
         if (rel % stride) return;
         const long long n = rel / stride;
         int pat = F.sec[p.sec].pat;
@@ -2727,7 +2729,7 @@ struct Piece : Device {
         const long long steps = endless ? -1 : (16LL * p.bars + stride - 1) / stride;
         if (!endless && n >= steps - m.breath) return;
         const int loops = endless ? 0x7FFFFFFF : (int)(mel_loop(steps - 1, Lk, m.nchain, cycle).loop + 1);
-        const MelLoop L = mel_loop(n, Lk, m.nchain, cycle);
+        const MelLoop L = mel_loop(n, Lk, m.nchain, cycle); R.fpos[3] = (float)L.i;
         const long long key = 16 * p.start_bar + L.n0 * stride;   /* the loop's first tick: a pure function, so a join develops the same */
         if (R.g0 != key) { R.g0 = key; mel_develop(m, P, pop, parg, L.k, R.mdev); }
         if (m.cadence && !endless && R.gocc != p.start_bar) {    /* once per occurrence: the last step that sounds */
@@ -3427,6 +3429,12 @@ int fs_piece_point(fs_device *d, int h, float *out, int max) {
     }
     out[1] = (float)c;
     return c;
+}
+int fs_piece_form(fs_device *d, int h, float *out4) {
+    Piece *p = P(d); if (!p || !out4 || h < 0 || h >= FS_MAX_VOICES || !p->rh[h].used) return -1;
+    const Rhythm &R = p->rh[h]; const bool grid = R.melody && R.cfg.grid;
+    for (int i = 0; i < 4; i++) out4[i] = grid ? R.fpos[i] : 0;
+    return grid;
 }
 int fs_piece_roles(fs_device *d, float *out, int max_notes) {
     Piece *p = P(d); if (!p || !out || max_notes < 0) return 0;

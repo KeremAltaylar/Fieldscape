@@ -520,6 +520,11 @@ int fs_engine_point(fs_engine *e, float *out, int max) {
     out[0] = (float)std::fmax(-120.0, 10 * std::log10(e->watch_ms + 1e-30)); out[1] = 0;
     return 0;
 }
+int fs_engine_form(fs_engine *e, float *out4) {
+    if (e->watch.empty() || !out4) return -1;
+    auto h = e->handle.find(e->watch);
+    return h == e->handle.end() ? -1 : fs_piece_form(e->piece, h->second, out4);
+}
 float *fs_engine_out(fs_engine *e, int ch) { return fs_mix_out(e->mix, ch); }
 const char *fs_engine_state(fs_engine *e) { return e->state.c_str(); }
 void fs_engine_solo(fs_engine *e, const char *id) { e->solo = id ? id : ""; }

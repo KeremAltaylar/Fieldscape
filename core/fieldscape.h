@@ -204,6 +204,8 @@ int fs_piece_roles(fs_device *d, float *out, int max_notes);
 /* 8a: a rhythm point (handle) - its level (dB, ~0.1 s) and its recent grains: out[0] level, out[1] count, then (age s, place, length)
    per grain, places and lengths as fractions of the recording, newest first, at most max. -1 for no such point. */
 int fs_piece_point(fs_device *d, int handle, float *out, int max);
+/* seq 1: a grid point's place in its form: out4 = order index, bar in section, pass, step playing. 1 a grid point, 0 not, -1 no such handle. */
+int fs_piece_form(fs_device *d, int handle, float *out4);
 /* A route's progression for the lab's audition bench: each chord's notes (MIDI) and their frequencies
    in the given tuning (0 equal, 1 just), plus the scale of one section's mode. JSON into out; returns
    the length needed, and writes nothing if size is too small. */
@@ -299,6 +301,8 @@ int fs_engine_roles(fs_engine *e, float *out, int max_notes);
 /* 8a: the point the screen shows ("" none); fs_engine_point: its level, and a rhythm point's recent grains (as fs_piece_point) */
 void fs_engine_watch(fs_engine *e, const char *id);
 int fs_engine_point(fs_engine *e, float *out, int max);
+/* seq 1: the watched point's form position (as fs_piece_form); -1 none watched or not playing */
+int fs_engine_form(fs_engine *e, float *out4);
 
 /* Whole-recording resampling at load (core/resample.cpp): windowed sinc, 16-bit in and out. */
 long long fs_resample_length(long long frames, double from_rate, double to_rate);
