@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rhythm form mock</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500;600&family=Newsreader:opsz,wght@6..72,300;6..72,400;6..72,500&family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* Sequencer form, Part 2: the Rhythm panel with the form strip (a density bar in each chip), each hit's own cycle and ratchet,
+   the card's pattern | effects toggle, groove, the accent cycle, mutate and build - its mock (C-13), for Kerem's approval before
+   it is built. docs/superpowers/specs/2026-12-01-sequencer-form-design.md sections C and E. The frame is the live panel's
+   (index.html renderRhythmPanel / hitCard / drawPattern on seq-2 f6bb874): This point · The line · Phrase · Generate, then
+   the four hits as cards. The strip, chips, segments, steppers and popover are the approved Melody mock's (melody-mock.html).
+   Tokens: Design System/Tokens.md, as index.html mirrors them (index.html's --t-xs is 0.72rem; nothing here is smaller). */
+:root {
+  --sunk: oklch(18% 0.012 162); --ground: oklch(24% 0.014 162); --panel: oklch(28% 0.015 162); --raised: oklch(33% 0.016 162);
+  --hairline: oklch(36% 0.016 162);
+  --ink: oklch(92.5% 0.006 150); --dim: oklch(78% 0.011 150); --faint: oklch(71% 0.013 150);
+  --accent: oklch(83% 0.040 138); --lamp: oklch(88% 0.085 140);
+  --bdr: color-mix(in oklch, var(--accent) 16%, transparent);
+  --font-display: "Cormorant Garamond", Georgia, serif; --font-body: "Newsreader", Georgia, serif; --font-mono: "Courier Prime", ui-monospace, monospace;
+  --t-xs: 0.72rem; --t-sm: 0.78rem; --t-base: 1.0625rem; --t-md: 1.15rem; --t-lg: clamp(1.5rem, 2.4vw, 1.9rem);
+  --track-meta: 0.18em; --track-eyebrow: 0.28em;
+  --s-1: 0.25rem; --s-2: 0.5rem; --s-3: 0.75rem; --s-4: 1rem; --s-5: 1.5rem; --s-6: 2rem; --s-8: 3rem;
+  --d-fast: 180ms; --ease: cubic-bezier(0.77, 0, 0.18, 1);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; background: var(--sunk); color: var(--ink); font-family: var(--font-body); -webkit-font-smoothing: antialiased; }
+.sheet { padding: var(--s-6); display: flex; flex-direction: column; gap: var(--s-6); align-items: flex-start; }
+.cap { max-width: 1440px; display: flex; flex-direction: column; gap: var(--s-2); }
+.cap h1 { margin: 0; font: 400 var(--t-lg)/1.1 var(--font-display); text-wrap: balance; }
+.cap p { margin: 0; font-size: var(--t-sm); color: var(--dim); max-width: 66ch; line-height: 1.55; }
+.cap b { color: var(--ink); font-weight: 500; }
+.frame { display: flex; flex-direction: column; gap: var(--s-3); }
+.frame > h3 { margin: 0; font: 400 var(--t-xs) var(--font-mono); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--dim); }
+.frame > h3 b { color: var(--ink); font-weight: 400; }
+.pair { display: flex; gap: var(--s-6); align-items: flex-start; flex-wrap: wrap; }
+.screen { position: relative; overflow: hidden; background: var(--sunk); box-shadow: 0 0 0 1px var(--hairline); display: flex; flex-direction: column; }
+.notes { max-width: 66ch; font-size: var(--t-sm); color: var(--dim); line-height: 1.6; margin: 0; padding-left: 1.2rem; }
+.notes b { color: var(--ink); font-weight: 500; }
+.notes li + li { margin-top: var(--s-2); }
+
+/* ---- the panel, as index.html draws it ---- */
+.bar { display: flex; align-items: center; gap: var(--s-3); height: 68px; flex: none; padding: 0 var(--s-4); background: var(--ground); border-bottom: 1px solid var(--bdr); }
+.bar .title { flex: 1; font: 600 1.2rem/1 var(--font-display); letter-spacing: 0.01em; }
+.bar .meter { display: flex; align-items: center; gap: var(--s-2); font: 400 var(--t-xs) var(--font-mono); letter-spacing: var(--track-meta); color: var(--dim); margin-right: var(--s-6); }
+.bar .meter i { display: block; width: 110px; height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--accent) 0 38%, var(--raised) 38%); }
+.btn { font: 400 var(--t-sm) var(--font-body); color: var(--ink); background: var(--panel); border: 1px solid var(--bdr); border-radius: 6px; padding: 0.8rem 0.8rem; }
+.btn.ghost { background: transparent; }
+.btn.off { color: var(--faint); background: var(--panel); }
+.cnote { margin: var(--s-2) var(--s-4) 0 1.5rem; font-size: var(--t-sm); color: var(--dim); line-height: 1.6; }
+/* #rp-body: it scrolls when its content is taller (that is what is measured) */
+.pbody { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-2) var(--s-4); display: flex; flex-direction: column; }
+h2 { display: flex; align-items: center; gap: var(--s-3); margin: var(--s-2) 0 var(--s-1); font: 400 var(--t-xs) var(--font-mono); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--faint); white-space: nowrap; }
+h2::after { content: ""; flex: 1 1 auto; height: 1px; background: color-mix(in oklch, var(--ink) 10%, transparent); }
+
+/* ---- the form strip (Melody's), first in the body: Rhythm has no recording above it ---- */
+.strip { position: relative; display: flex; align-items: center; gap: var(--s-3); height: var(--s-8); flex: none; margin: 0 0 var(--s-1); }
+.power { position: relative; flex: none; padding: 2px 0 2px 1.3rem; border: 0; background: transparent; font: 400 var(--t-xs) var(--font-mono); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--faint); }
+.power::before { content: ""; position: absolute; left: 0.15rem; top: 50%; width: 0.62rem; height: 0.62rem; margin-top: -0.31rem; border-radius: 50%; border: 1px solid var(--faint); }
+.power.on { color: var(--ink); }
+.power.on::before { background: var(--lamp); border-color: var(--lamp); box-shadow: 0 0 0 3px color-mix(in oklch, var(--lamp) 18%, transparent); }
+.track { position: relative; flex: 1; min-width: 0; display: flex; gap: 3px; height: 38px; }
+.chip { position: relative; flex: var(--bars) 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 4px 13px 5px 6px; background: var(--panel); border: 1px solid var(--hairline); border-radius: 2px; text-align: left; overflow: hidden; }
+.chip .l { display: flex; align-items: baseline; gap: var(--s-2); white-space: nowrap; }
+.chip .l b { font: 700 var(--t-sm)/1 var(--font-mono); color: var(--ink); }
+.chip .l em { font: 400 var(--t-xs)/1 var(--font-mono); font-style: normal; color: var(--dim); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+.chip .bars { display: flex; gap: 2px; height: 4px; }
+.chip .bars i { flex: 1; background: var(--raised); border-radius: 1px; }
+.chip .bars i.done { background: color-mix(in oklch, var(--accent) 45%, var(--raised)); }
+.chip .bars i.now { background: linear-gradient(90deg, var(--lamp) 0 45%, color-mix(in oklch, var(--lamp) 35%, var(--raised)) 45%); }
+/* NEW: the section's density, a small upright bar at the chip's right edge: full = ×2, half = ×1 */
+.chip .dens { position: absolute; right: 4px; top: 5px; bottom: 5px; width: 4px; border-radius: 1px; background: var(--raised); overflow: hidden; }
+.chip .dens::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--d) * 50%); background: var(--accent); }
+.chip .dens::before { content: ""; position: absolute; left: -1px; right: -1px; bottom: 50%; height: 1px; background: var(--sunk); z-index: 1; }   /* the ×1 mark */
+.chip.f { flex: 0 0 auto; min-width: 5.9rem; background: color-mix(in oklch, var(--panel) 50%, transparent); border-style: dashed; }
+.chip.play { border-color: color-mix(in oklch, var(--accent) 60%, transparent); background: color-mix(in oklch, var(--accent) 14%, var(--panel)); }
+.chip.open { border-color: var(--lamp); }
+.chip.add { flex: 0 0 1.6rem; padding: 0; display: grid; place-items: center; background: transparent; border-style: dashed; color: var(--dim); font: 400 var(--t-sm) var(--font-mono); }
+.head { position: absolute; top: 22px; bottom: 1px; width: 2px; margin-left: -1px; background: var(--lamp); border-radius: 1px; box-shadow: 0 0 6px color-mix(in oklch, var(--lamp) 50%, transparent); pointer-events: none; }
+.head.preview { background: transparent; border-left: 2px dotted var(--dim); box-shadow: none; }
+.strip .off-msg { flex: 1; min-width: 0; display: flex; align-items: center; height: 38px; padding: 0 var(--s-3); border: 1px dashed var(--hairline); border-radius: 2px; font: 400 var(--t-xs) var(--font-mono); letter-spacing: 0.04em; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctl { flex: none; display: flex; align-items: center; gap: var(--s-2); font: 400 var(--t-sm) var(--font-body); color: var(--dim); }
+.ctl .v { font: 400 var(--t-xs) var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; min-width: 2.6rem; text-align: right; }
+.dimmed { opacity: 0.45; }
+.sel { display: inline-flex; align-items: center; justify-content: space-between; gap: var(--s-2); padding: 2px var(--s-2); font: 400 var(--t-xs) var(--font-mono); color: var(--ink); background: var(--sunk); border: 1px solid var(--hairline); border-radius: 4px; white-space: nowrap; text-transform: none; letter-spacing: 0; }
+.sel::after { content: ""; width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--dim); }
+.preview-tag { font: 400 var(--t-xs) var(--font-mono); color: var(--dim); letter-spacing: 0.04em; }
+
+/* segmented toggles (a toggle, never a scrollbar: C-8) */
+.seg { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); border: 1px solid var(--hairline); border-radius: 4px; overflow: hidden; }
+.seg span { text-align: center; font: 400 var(--t-xs)/1 var(--font-mono); padding: 4px 2px; color: var(--dim); border-right: 1px solid var(--hairline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.seg span:last-child { border-right: 0; }
+.seg span.on { background: color-mix(in oklch, var(--accent) 20%, var(--sunk)); color: var(--ink); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--accent) 55%, transparent); }
+.seg span.hov { background: var(--raised); color: var(--ink); }
+.seg span.no { color: color-mix(in oklch, var(--faint) 62%, var(--sunk)); background: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in oklch, var(--hairline) 60%, transparent) 3px 4px); }
+.seg.focus { outline: 2px solid var(--lamp); outline-offset: 1px; }
+.seg.fillseg { width: 5.6rem; }
+.seg.prime { width: 1.8rem; }
+.step { display: inline-grid; grid-template-columns: 1.3rem 2.2rem 1.3rem; border: 1px solid var(--hairline); border-radius: 4px; overflow: hidden; justify-self: start; }
+.step span { text-align: center; font: 400 var(--t-xs)/1 var(--font-mono); padding: 4px 0; color: var(--dim); }
+.step span.n { color: var(--ink); background: var(--sunk); border-left: 1px solid var(--hairline); border-right: 1px solid var(--hairline); font-variant-numeric: tabular-nums; }
+
+/* ---- the columns ---- */
+.cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 var(--s-5); align-items: start; }
+.col { position: relative; min-width: 0; }
+.col > h2:first-child { margin-top: 0; }
+.row { display: grid; grid-template-columns: 6.4rem 1fr 3.6rem; align-items: center; gap: var(--s-2); margin-bottom: var(--s-1); min-height: 22px; font: 400 var(--t-sm) var(--font-body); color: var(--dim); }
+.row > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .v { text-align: right; font: 400 var(--t-xs) var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.row .k { justify-self: end; }
+.row .sel { width: 100%; }
+.row .pill { text-align: center; padding: 3px; font: 400 var(--t-sm) var(--font-body); color: var(--ink); background: color-mix(in oklch, var(--accent) 20%, transparent); border: 1px solid color-mix(in oklch, var(--accent) 55%, transparent); border-radius: 999px; }
+.row .shapes { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; grid-column: 2 / 4; }
+.row .shapes i { height: 22px; border: 1px solid var(--hairline); border-radius: 2px; display: grid; place-items: center; }
+.row .shapes i::after { content: ""; width: 60%; height: 1px; background: var(--faint); }
+.knob { width: 20px; height: 20px; display: block; }
+.knob .t { fill: none; stroke: var(--raised); stroke-width: 2.2; }
+.knob .a { fill: none; stroke: var(--dim); stroke-width: 2.2; stroke-linecap: round; }
+.acts { display: flex; flex-direction: column; gap: 2px; }
+.acts span { width: 100%; padding: 1px var(--s-2); text-align: center; font: 400 var(--t-xs) var(--font-body); font-size: var(--t-sm); line-height: 1.25; color: var(--ink); border: 1px solid var(--bdr); border-radius: 2px; }
+.acts span.hov { background: var(--raised); }
+/* NEW: groove's timing sketch and the accent cycle's cells, a row's height or less */
+.sketch { grid-column: 2; display: block; width: 100%; height: 18px; }
+.sketch .g { stroke: var(--faint); stroke-width: 1; }
+.sketch .p { stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
+.sketch .base { stroke: var(--hairline); stroke-width: 1; }
+.acc { flex: none; display: flex; gap: 2px; }
+h2 .acc { order: 2; }
+.acc i { width: 10px; height: 10px; border-radius: 1px; background: color-mix(in oklch, var(--ink) 10%, transparent); }
+.acc i.on { background: var(--accent); }
+
+/* ---- the four hits ---- */
+.pphead { display: flex; align-items: center; gap: var(--s-3); margin: var(--s-2) 0 var(--s-1); }
+.pphead h2 { flex: 1 0 auto; margin: 0; }
+.ppmeta { min-width: 0; font: 400 var(--t-xs) var(--font-mono); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.hitcards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-2); }
+.hitcard { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: var(--s-2) var(--s-3); background: var(--panel); border: 1px solid var(--bdr); border-radius: 2px; }
+.hithead { display: flex; align-items: center; gap: var(--s-1); margin-bottom: var(--s-1); font: 400 var(--t-xs) var(--font-mono); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--ink); }
+.hithead b { font-weight: 400; flex: none; }
+.hithead em { flex: 1; min-width: 0; font-style: normal; letter-spacing: 0; text-transform: none; color: var(--dim); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hithead .seg { flex: none; letter-spacing: 0; text-transform: none; }
+.hithead .seg span { padding: 4px 2px; }
+.hitcard .row { grid-template-columns: 4.8rem 1fr 3.2rem; margin-bottom: 0; min-height: 26px; }
+.hitcard .row .seg { grid-column: 2; }
+.rpat { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 2px; margin: var(--s-2) 0 0; }
+.rpat i { height: 13px; border-radius: 1px; background: color-mix(in oklch, var(--ink) 10%, transparent); }
+.rpat i.beat { background: color-mix(in oklch, var(--ink) 20%, transparent); }
+.rpat i.on, .rpat i.on.beat { background: var(--accent); }
+.rpat i.now { background: var(--lamp); }
+.rpat i.col-now:not(.on) { background: color-mix(in oklch, var(--lamp) 28%, transparent); }
+.rpat i.past { opacity: 0.28; }                                              /* NEW: past this hit's own cycle */
+.rpat i.mut { box-shadow: inset 0 0 0 1px var(--sunk), 0 0 0 1px var(--lamp); } /* NEW: flipped by mutate this loop */
+.rpat i.mut:not(.on) { background: transparent; box-shadow: inset 0 0 0 1px var(--lamp); }
+
+/* the section's popover (Melody's, with density for its field) */
+.pop { position: absolute; z-index: 5; padding: var(--s-3); background: var(--panel); border: 1px solid var(--hairline); border-radius: 6px; box-shadow: 0 10px 30px oklch(10% 0.01 162 / 0.6); display: flex; flex-direction: column; gap: var(--s-2); }
+.pop h4 { margin: 0; font: 400 var(--t-xs) var(--font-mono); letter-spacing: var(--track-meta); text-transform: uppercase; color: var(--dim); }
+.pop h4 b { color: var(--ink); font-weight: 400; }
+.pop .pl { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr); align-items: center; gap: var(--s-2); font: 400 var(--t-sm) var(--font-body); color: var(--dim); }
+.pop .pl > span:first-child { white-space: nowrap; }
+.pop .kv { display: grid; grid-template-columns: 20px 1fr; align-items: center; gap: var(--s-2); }
+.pop .kv .v { font: 400 var(--t-xs) var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+.pop .say { margin: 0; font-size: var(--t-sm); line-height: 1.4; color: var(--dim); }
+.pop .say b { color: var(--ink); font-weight: 400; }
+.pop .rest { padding: 4px; text-align: center; font: 400 var(--t-sm) var(--font-body); color: var(--ink); border: 1px solid var(--bdr); border-radius: 2px; }
+.pop .duo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-1); }
+.pop::before { content: ""; position: absolute; top: -6px; left: var(--tip, 50%); width: 10px; height: 10px; margin-left: -5px; background: var(--panel); border-left: 1px solid var(--hairline); border-top: 1px solid var(--hairline); transform: rotate(45deg); }
+.empty h3 { margin: 0 0 var(--s-2); font: 400 var(--t-md)/1.2 var(--font-display); color: var(--ink); }
+.empty p { margin: 0; font-size: var(--t-sm); line-height: 1.5; color: var(--dim); max-width: 66ch; }
+
+/* ---- tabbed (under 1000 wide), as today: the tabs, a hit's card as knob cells ---- */
+.tabs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border: 1px solid var(--bdr); border-radius: 2px; overflow: hidden; margin: var(--s-2) 0; flex: none; }
+.tabs span { text-align: center; padding: 0.8rem 0; font: 400 var(--t-sm) var(--font-body); color: var(--dim); border-left: 1px solid var(--bdr); }
+.tabs span:first-child { border-left: 0; }
+.tabs span.on { color: var(--ink); background: var(--raised); }
+.kgrid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-2) var(--s-4); }
+.kcell { display: flex; flex-direction: column; align-items: center; gap: 2px; font: 400 var(--t-sm) var(--font-body); color: var(--dim); }
+.kcell .knob { width: 40px; height: 40px; }
+.kcell .v { font: 400 var(--t-xs) var(--font-mono); color: var(--ink); margin-left: var(--s-1); }
+.hitsub { display: flex; align-items: center; gap: var(--s-2); margin: var(--s-1) 0 2px; font: 400 var(--t-xs) var(--font-mono); letter-spacing: var(--track-eyebrow); text-transform: uppercase; color: var(--faint); }
+.hitsub::after { content: ""; flex: 1 1 auto; height: 1px; background: color-mix(in oklch, var(--ink) 8%, transparent); }
+</style>
+</head>
+<body>
+<div class="sheet" id="sheet">
+  <div class="cap">
+    <h1>Rhythm, with a form</h1>
+    <p>The four hits now play <b>sections in an order</b> (<b>A A B A′ F C</b>), each section with its own <b>density</b> (B plays
+      1.3× the pulses). Each hit can have <b>its own cycle</b> (a 12-step kick against a 64-step hat), <b>ratchets</b> (a hit
+      repeated 2–4 times inside its step), and the point gains <b>groove</b>, an <b>accent cycle</b>, <b>mutate</b> (a loop
+      flips a step or two) and <b>build</b> (the bars before a change get busier). A card keeps today's height: its effects
+      sit behind a <b>pattern | effects</b> toggle. Every desk frame is drawn at 1440×900 and 1024×700, in the live panel's frame and tokens.</p>
+  </div>
+</div>
+<script>
+/* ---- data ---- */
+var STEPS = 64, NOW = 29;   /* the point's steps; the transport's step (each hit plays NOW mod its cycle) */
+var HITS = [
+  { name: "low", pulses: 3, rot: 0, len: 12, ratchet: 0.30, rN: 3, gain: 1.00 },
+  { name: "mid", pulses: 13, rot: 2, len: 0, ratchet: 0, rN: 2, gain: 0.80, mut: 2 },
+  { name: "high", pulses: 21, rot: 1, len: 48, ratchet: 0.15, rN: 2, gain: 0.65, mut: 1 },
+  { name: "free", pulses: 5, rot: 11, len: 20, ratchet: 0, rN: 2, gain: 0.55 }
+];
+var ORDER = [["A", 4, 1], ["A", 4, 1], ["B", 4, 1.3], ["A′", 4, 1], ["F", 1, 1.6], ["C", 4, 0.8]];
+function euclid(p, n, rot) { var a = []; for (var i = 0; i < n; i++) { var j = ((i - rot) % n + n) % n; a.push((j * p) % n < p); } return a; }
+function knob(a, cls) {
+  var r = 7.5, cx = 10, cy = 10, s = 135, e = s + 270 * a;
+  var p = function (d) { var t = d * Math.PI / 180; return (cx + r * Math.cos(t)).toFixed(2) + "," + (cy + r * Math.sin(t)).toFixed(2); };
+  var arc = function (d0, d1, c) { return '<path class="' + c + '" d="M' + p(d0) + ' A' + r + ',' + r + ' 0 ' + (d1 - d0 > 180 ? 1 : 0) + ' 1 ' + p(d1) + '"/>'; };
+  return '<svg class="knob ' + (cls || "k") + '" viewBox="0 0 20 20" aria-hidden="true">' + arc(135, 405, "t") + (a > 0.01 ? arc(135, e, "a") : "") +
+    '<line x1="10" y1="10" x2="' + p(e).split(",")[0] + '" y2="' + p(e).split(",")[1] + '" stroke="var(--ink)" stroke-width="1.6" stroke-linecap="round"/></svg>';
+}
+function row(label, ctl, v, cls, title) { return '<div class="row' + (cls ? " " + cls : "") + '"' + (title ? ' title="' + title + '"' : "") + '><span>' + label + '</span>' + ctl + (v === undefined ? "" : '<span class="v">' + v + '</span>') + '</div>'; }
+function krow(label, a, v, cls, title) { return row(label, knob(a), v, cls, title); }
+function seg(items, on, cls, dis, extra) {
+  return '<div class="seg ' + (cls || "") + '" style="--n:' + items.length + '"' + (extra || "") + '>' + items.map(function (t, i) {
+    return '<span class="' + (i === on ? "on" : "") + (dis && dis(i) ? " no" : "") + '">' + t + '</span>'; }).join("") + '</div>';
+}
+
+/* ---- the form strip, with each section's density ---- */
+function strip(o) {
+  var html = '<div class="strip">';
+  html += '<span class="power' + (o.formOff ? "" : " on") + '" title="Form: sections play in order (off: one section, endless)">Form</span>';
+  if (o.formOff) {
+    html += '<div class="off-msg">Form off — one section, endless · each hit loops on its own cycle</div>';
+  } else {
+    var bar = 5, total = 0, at = 0;
+    ORDER.forEach(function (c) { total += c[1]; });
+    html += '<div class="track" aria-label="The form: ' + total + ' bars">';
+    ORDER.forEach(function (c, i) {
+      var start = at, isF = c[0] === "F", play = bar >= start && bar < start + c[1];
+      var ticks = ""; for (var b = 0; b < c[1]; b++) { var g = start + b; ticks += '<i class="' + (g < bar ? "done" : g === bar ? "now" : "") + '"></i>'; }
+      html += '<span class="chip' + (isF ? " f" : "") + (play ? " play" : "") + (o.openSec === i ? " open" : "") + '" style="--bars:' + c[1] + '" title="' +
+        (isF ? "Fill: one bar, plays the section before it" : c[0] + ": " + c[1] + " bars") + ' · density ×' + c[2].toFixed(1) + '">' +
+        '<span class="l"><b>' + c[0] + '</b><em>' + (isF ? "↺ before" : c[1]) + '</em></span><span class="bars">' + ticks + '</span>' +
+        '<span class="dens" style="--d:' + c[2] + '"></span></span>';
+      at += c[1];
+    });
+    html += '<span class="chip add" title="Add a section at the end">+</span>';
+    html += '<span class="head' + (o.preview ? " preview" : "") + '"></span></div>';
+  }
+  if (o.preview) { html += '<span class="ctl preview-tag" title="Sound is off: the strip runs on a preview clock at the route’s tempo">preview — press Sound</span>'; }
+  html += '<span class="ctl"><span class="sel" title="Load an arrangement">presets</span></span>';
+  html += '<span class="ctl" title="The last bar of every 8 is a fill">fill ' + seg(["off", "4", "8"], 2, "fillseg") + '</span>';
+  html += '<span class="ctl' + (o.formOff ? " dimmed" : "") + '" title="How far a prime (A′) turns its section: rotates each hit">vary ' + knob(0.5) + '<span class="v">50 %</span></span>';
+  return html + '</div>';
+}
+function placeHeads(root) {
+  [].forEach.call(root.querySelectorAll(".head"), function (h) {
+    var tr = h.parentNode, chips = [].slice.call(tr.querySelectorAll(".chip:not(.add)")), bar = 5, at = 0, x = 0;
+    chips.forEach(function (c, i) { var n = ORDER[i][1]; if (bar >= at && bar < at + n) { var r = c.getBoundingClientRect(), t = tr.getBoundingClientRect(); x = r.left - t.left + 6 + (r.width - 19) * (bar - at + 0.45) / n; } at += n; });
+    h.style.left = x + "px";
+  });
+}
+function secPop() {
+  return '<div class="pop" id="secpop" style="width:18rem">' +
+    '<h4>Section <b>B</b> · bar 9–12</h4>' +
+    '<div class="pl"><span>here plays</span><div class="duo">' + seg(["A", "B", "C", "F", "X"], 1) + seg(["′"], -1, "prime") + '</div></div>' +
+    '<div class="pl"><span>bars</span><span class="step"><span>−</span><span class="n">4</span><span>+</span></span></div>' +
+    '<div class="pl"><span>density</span><span class="kv">' + knob(0.65) + '<span class="v">×1.30</span></span></div>' +
+    '<p class="say">Every B plays each hit’s pulses <b>× 1.3</b>, rounded: low 3 → <b>4</b>, mid 13 → <b>17</b>, high 21 → <b>27</b>, free&nbsp;5&nbsp;→&nbsp;<b>7</b>.</p>' +
+    '<span class="rest">Remove from the form</span></div>';
+}
+
+/* ---- the columns ---- */
+function pointCol() { return '<h2>This point</h2>' + krow("carries", 0.35, "140 m") + krow("level", 0.8, "0.90") + krow("zone", 0.2, "25 m") + row("eq · envelope", '<span class="shapes"><i></i><i></i></span>'); }
+function lineCol() {
+  return '<h2>The line</h2>' + row("rhythm", '<span class="pill" style="grid-column:2/4">on</span>') + krow("steps", 1, "64") +
+    row("step length", '<span class="sel">1/16</span>', "0.21 s") + krow("level", 0.85, "0.85") + krow("follow chord", 0.5, "0.50") +
+    krow("resonate", 0, "0 %") + row("body", '<span class="sel" style="grid-column:2/4">String</span>');
+}
+function grooveSketch(amt) {   /* two beats of 16ths: grey = straight, green = where each plays; swing16 delays the odd 16ths by amt·⅓ */
+  var w = 200, h = 18, html = '<svg class="sketch" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" aria-hidden="true"><line class="base" x1="0" y1="17" x2="' + w + '" y2="17"/>';
+  for (var i = 0; i < 8; i++) {
+    var x = 6 + i * 24, d = i % 2 ? amt * 24 / 3 : 0;
+    html += '<line class="g" x1="' + x + '" y1="' + (i % 4 ? 11 : 6) + '" x2="' + x + '" y2="17"/>';
+    html += '<line class="p" x1="' + (x + d).toFixed(1) + '" y1="' + (i % 4 ? 8 : 3) + '" x2="' + (x + d).toFixed(1) + '" y2="14"/>';
+  }
+  return html + '</svg>';
+}
+function phraseCol(o) {
+  var straight = o.straight;
+  return '<h2>Phrase</h2>' + krow("idiom", 0.36, "0.36") + krow("phrase", 0.14, "8 bars") +
+    row("groove", '<span class="sel" style="grid-column:2/4" title="straight · swing16 · swing8 · shuffle · layback — it only delays">' + (straight ? "straight" : "swing16") + '</span>') +
+    krow("amount", straight ? 0 : 0.6, straight ? "0 %" : "60 %", straight ? "dimmed" : "", "how far the odd 16ths sit late: up to a third of a 16th") +
+    row("timing", grooveSketch(straight ? 0 : 0.6), straight ? "—" : "+42 ms", straight ? "dimmed" : "", "two beats of 16ths: grey as written, green as played") +
+    krow("mutate", o.mutOff ? 0 : 0.25, o.mutOff ? "0 %" : "25 %", "", "each loop a hit flips 1–2 steps; at most 4 of 64 away from its pattern") +
+    krow("build", o.mutOff ? 0 : 0.25, o.mutOff ? "off" : "1 bar", "", "the last bars before a change: denser, more ratchets");
+}
+function genCol(o) {
+  var off = o.accOff, a = euclid(2, 6, 1), cells = off ? "" : a.map(function (x) { return '<i class="' + (x ? "on" : "") + '"></i>'; }).join("");
+  return '<h2>Generate</h2><div class="acts"><span>Generate a pattern</span><span>Randomize effects</span><span' + (o.genHover ? ' class="hov"' : "") +
+    ' title="An arrangement with densities, a fill every 8 bars and a 1-bar build, from a seed">Generate a form</span></div>' +
+    '<h2>Accent<span class="acc" title="the accent cycle: lit steps are accented">' + cells + '</span></h2>' + krow("cycle", off ? 0 : 6 / 64, off ? "off" : "6", "", "its own cycle of steps; 0 = off") +
+    krow("pulses", off ? 0 : 0.33, off ? "0" : "2", off ? "dimmed" : "") + krow("rotate", off ? 0 : 0.2, off ? "↺ 0" : "↺ 1", off ? "dimmed" : "") +
+    krow("lift", off ? 0 : 0.44, off ? "+0 dB" : "+4 dB", off ? "dimmed" : "", "added to the hits that land on an accent");
+}
+
+/* ---- a hit's card ---- */
+function cardHtml(h, o, i) {
+  var len = h.len || STEPS, fx = (o.fx || []).indexOf(h.name) >= 0, focus = o.focusToggle === h.name;
+  var html = '<section class="hitcard"><div class="hithead"><b>' + h.name + '</b><em>E(' + Math.min(h.pulses, len) + ',' + len + ')</em>' +
+    seg(["pattern", "effects"], fx ? 1 : 0, focus ? "focus" : "", null, ' title="pattern: what it plays · effects: its colour"') + '</div>';
+  if (!fx) {
+    html += krow("pulses", h.pulses / len, String(h.pulses)) + krow("rotate", h.rot / len, "↺ " + h.rot) +
+      krow("cycle", len / 64, len + "/64", "", "this hit's own cycle; the others keep theirs") +
+      krow("ratchet", h.ratchet, Math.round(h.ratchet * 100) + " %", "", "the chance a hit repeats inside its step") +
+      row("repeats", seg(["×2", "×3", "×4"], h.rN - 2), h.ratchet ? Math.round(210 / h.rN) + " ms" : "—", h.ratchet ? "" : "dimmed", "each repeat −2 dB") +
+      krow("level", h.gain, h.gain.toFixed(2));
+  } else {
+    html += krow("crush", 0.3, "0.30") + krow("drive", 0.1, "0.10") + row("delay", '<span class="sel">1/8</span>', "0.42 s") +
+      krow("feedback", 0.35, "0.35") + krow("delay mix", 0.2, "0.20") + krow("stretch", 0, "0.00");
+  }
+  html += '<div class="rpat">' + cells(h, o) + '</div>';
+  return html + '</section>';
+}
+function cells(h, o) {
+  var len = h.len || STEPS, n = Math.max(STEPS, len), pat = euclid(Math.min(h.pulses, len), len, h.rot), at = NOW % len, mut = {};
+  if (h.mut && !o.preview && !o.mutOff) {   /* this loop's flips: one hit added, one taken away */
+    for (var i = 8; i < len; i++) { if (!pat[i]) { mut[i] = 1; break; } }
+    if (h.mut > 1) { for (i = 20; i < len; i++) { if (pat[i]) { mut[i] = 1; break; } } }
+  }
+  var out = "";
+  for (i = 0; i < n; i++) {
+    var on = i < len && (pat[i] !== !!mut[i]);
+    out += '<i class="' + (on ? "on" : "") + (i % 4 === 0 ? " beat" : "") + (i >= len ? " past" : "") + (mut[i] ? " mut" : "") +
+      (!o.preview && i === at ? (on ? " now" : " col-now") : "") + '"></i>';
+  }
+  return out;
+}
+
+/* ---- a whole panel ---- */
+function panel(o, w) {
+  var html = '<div class="bar"><span class="title">Sound · Rhythm · Point 1</span><span class="meter">LEVEL <i' + (o.preview ? ' style="background:var(--raised)"' : "") + '></i></span>' +
+    (w < 1000 ? "" : '<span class="btn off">Compose</span>') + '<span class="btn ghost">Reset to default</span><span class="btn">Close</span></div>';
+  if (w < 1000) { return html + '<div class="pbody">' + tabbed(o) + '</div>'; }
+  html += '<p class="cnote">Compose works on a route — select a route, then open Compose from its patch.</p><div class="pbody">';
+  html += strip(o);
+  if (o.noHits) {
+    return html + '<div class="cols"><div class="col">' + pointCol() + '</div><div class="col empty" style="grid-column:span 3"><h3>No hits attached yet.</h3><p>This point is set to Rhythm. ' +
+      'Attach a low, a mid, a high and a free sound on its card, and each one gets a Euclidean pattern here, in tempo with the route, in the form above.</p></div></div></div>';
+  }
+  html += '<div class="cols"><div class="col">' + pointCol() + '</div><div class="col">' + lineCol() + '</div><div class="col">' + phraseCol(o) + '</div><div class="col">' + genCol(o) + '</div></div>';
+  html += '<div class="pphead"><h2>The four hits</h2><span class="ppmeta">' + (o.preview ? "sound off — the cells wait for it" : o.mutOff ? "lit: the step playing" : "lit: the step playing · ringed: flipped by mutate this loop") + '</span></div>';
+  html += '<div class="hitcards">' + HITS.map(function (h, i) { return cardHtml(h, o, i); }).join("") + '</div>';
+  if (o.secPop) { html += secPop(); }
+  return html + '</div>';
+}
+/* under 1000 wide: today's tabs; the low hit's tab. The new controls stay desk-only (as Melody's); the drawing shows the cycle and mutations */
+function kc(label, a, v) { return '<div class="kcell">' + knob(a, "k") + '<span>' + label + '<span class="v">' + v + '</span></span></div>'; }
+function tabbed(o) {
+  var h = HITS[0];
+  return '<div class="tabs"><span>Point</span><span>Line</span><span class="on">low</span><span>mid</span><span>high</span><span>free</span></div>' +
+    '<section class="hitcard"><div class="hithead"><b>low</b><em>E(3,12)</em></div>' +
+    '<div class="kgrid">' + kc("pulses", 0.25, "3") + kc("rotate", 0, "↺ 0") + kc("level", 1, "1.00") + '</div>' +
+    '<div class="hitsub">effects</div><div class="kgrid">' + kc("crush", 0.3, "0.30") + kc("drive", 0.1, "0.10") + '</div>' +
+    row("delay", '<span class="sel">1/8</span>', "0.42 s") +
+    '<div class="kgrid">' + kc("feedback", 0.35, "0.35") + kc("delay mix", 0.2, "0.20") + kc("stretch", 0, "0.00") + '</div>' +
+    '<div class="rpat">' + cells(h, o) + '</div></section>';
+}
+
+/* ---- the frames ---- */
+var FRAMES = [
+  ["1", "The form strip · the hits on pattern", "Form on, A A B A′ F C, bar 6 playing; each chip's upright bar is its density (B ×1.3, F ×1.6, C ×0.8; the notch is ×1). Low plays a 12-step cycle with 30 % ratchets ×3; high a 48-step one; mid and high show this loop's mutations ringed. Phrase: groove swing16 60 % and its timing; Accent: a 6-step cycle.", {}],
+  ["2", "A card on effects", "Low's toggle on effects (keyboard focus on it); the card is the same height, its drawing stays. Hover on Generate a form.", { fx: ["low"], focusToggle: "low", genHover: true }],
+  ["3", "A section opened", "Click a chip: what plays here, its bars, and Rhythm's field, density, said in pulses per hit.", { secPop: true, openSec: 2 }],
+  ["4a", "State: form off · groove straight · accent off · mutate off", "Form off: one section, endless; vary dimmed. Straight groove: amount and timing are disabled. Accent cycle 0: its rows are disabled. Ratchet 0 (mid, free): repeats disabled.", { formOff: true, straight: true, accOff: true, mutOff: true }],
+  ["4b", "State: sound off", "The strip runs on a preview clock (dotted playhead, it says so); the cells show no step playing and no mutation: those exist only while it plays.", { preview: true }],
+  ["4c", "State: no hits attached", "Today's text, with the form above it: the arrangement can be set before a sound is attached.", { noHits: true }],
+  ["5", "Under 1000 wide: tabbed, the low tab", "As today (the new controls are desk-only, as Melody's): one tab per hit. The drawing still shows the hit's 12-step cycle set on the desk.", { tabbed: true }]
+];
+var sheet = document.getElementById("sheet");
+FRAMES.forEach(function (f) {
+  var fr = document.createElement("section"); fr.className = "frame";
+  fr.innerHTML = '<h3>Frame ' + f[0] + ' · <b>' + f[1] + '</b></h3><p class="cap" style="margin:0"><span style="font-size:var(--t-sm);color:var(--dim);max-width:66ch;line-height:1.5">' + f[2] + '</span></p>';
+  var pair = document.createElement("div"); pair.className = "pair";
+  (f[3].tabbed ? [[900, 700]] : [[1440, 900], [1024, 700]]).forEach(function (sz) {
+    var sc = document.createElement("div"); sc.className = "screen"; sc.id = "f" + f[0] + "-" + sz[0] + "x" + sz[1];
+    sc.style.width = sz[0] + "px"; sc.style.height = sz[1] + "px";
+    sc.innerHTML = panel(f[3], sz[0]);
+    pair.appendChild(sc);
+  });
+  fr.appendChild(pair); sheet.appendChild(fr);
+});
+var NOTES = document.createElement("section"); NOTES.className = "frame";
+NOTES.innerHTML = '<h3>How it reads · <b>and what is new</b></h3><ol class="notes">' +
+  '<li><b>The strip</b> is Melody’s, first in the panel (Rhythm has no recording above it). Each chip carries an upright <b>density</b> bar: full is ×2, the notch ×1. A chip opens its section: bars and density.</li>' +
+  '<li><b>A card</b> toggles <b>pattern | effects</b> in its head. Pattern: pulses, rotate, <b>cycle</b> (its own length, 1–64; default = the line’s steps), <b>ratchet</b> (the chance) and <b>repeats</b> ×2/×3/×4 (the readout is the repeat spacing at this tempo), level. Effects: today’s six rows. Both are six rows, so the card is one height.</li>' +
+  '<li><b>The drawing</b>: cells past the hit’s cycle are dimmed; a cell flipped by mutate this loop is ringed in the lamp colour (filled: a hit added; empty: one taken away). The lit cell is the step playing.</li>' +
+  '<li><b>Phrase</b> gains groove (a template that only delays: straight · swing16 · swing8 · shuffle · layback) with its amount and a two-beat timing sketch in ms, <b>mutate</b> and <b>build</b>. <b>Accent</b> has its own heading under Generate: cycle (0 = off), its cells, pulses, rotate, lift in dB.</li>' +
+  '<li><b>Generate a form</b> writes an arrangement with densities, a fill every 8 and a 1-bar build from a seed; Generate a pattern and Randomize effects are as today and write nothing new.</li>' +
+  '<li><b>Fit</b>: measured in every frame (see the report): nothing past the screen, nothing spills a column, a card or the strip.</li></ol>';
+sheet.insertBefore(NOTES, sheet.children[1]);
+function place() {
+  placeHeads(document);
+  [].forEach.call(document.querySelectorAll(".screen"), function (sc) {
+    var qp = sc.querySelector("#secpop"), chip = sc.querySelector(".chip.open");
+    if (qp && chip) {
+      var b = qp.parentNode.getBoundingClientRect(), r = chip.getBoundingClientRect();
+      var l = Math.max(0, Math.min(b.width - qp.offsetWidth, r.left - b.left + r.width / 2 - qp.offsetWidth / 2));
+      qp.style.left = l + "px"; qp.style.top = (r.bottom - b.top + 8) + "px"; qp.style.setProperty("--tip", (r.left - b.left + r.width / 2 - l) + "px");
+    }
+  });
+  document.body.dataset.ready = "1";
+}
+(document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(place);
+</script>
+</body>
+</html>
