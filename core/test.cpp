@@ -880,9 +880,12 @@ static void test_seq() {
         assert(ms[25] <= 1.0);
         std::printf("RESULT seqread ms=%.3f %s\n", ms[25], ms[25] <= 1.0 ? "ok" : "OVER");
     }
-    {   /* seq cost (Part 1 Task 7): four grid Melody points, every feature on, beside composer_test's fm/fm/am arpeggio-strum-swells route;
+    for (int cs = 0; cs < 3; cs++) {   /* seq cost (Part 1 Task 7; Part 2 Task 4 adds the hits4 and mixed4 cases): four grid Melody points, every feature on, beside composer_test's fm/fm/am arpeggio-strum-swells route;
            60 s of 128-frame blocks, each timed. The same four points without form and the new keys ride in a second piece, block by block
-           beside the first, so a loaded PC lifts both alike. */
+           beside the first, so a loaded PC lifts both alike.
+           melody4: four Melody points. hits4: four hit points, every voice ratchet 1 rN 4 at 16n, stretch 0.5 on low and mid, mutate 1, accent, swing groove, a 16-token form;
+           its base keeps the pulses, the 16n step and the stretch but not the new keys or the form. mixed4: two Melody points, then two hit points. */
+        const char *CASE[3] = { "melody4", "hits4", "mixed4" };
         const char *ROUTE = R"({"version":17,"tempo":96,"key":50,"prog":[{"r":0,"q":"m7"},{"r":5,"q":"maj7"},{"r":7,"q":"7"},{"r":0,"q":"m9"}],"voice":{"on":true,"synth":"fm"},"sect":{"on":true,"synth":"fm"},"v3":{"on":true,"synth":"am"},"zones":{"on":false},"bed":{"on":false},)"
                             R"("comp":{"voice":{"style":"arpeggio","rate":"16n"},"sect":{"style":"strum","rate":"8n","tones":[0,1,2,3,4],"spread":20},"v3":{"style":"swells","rate":"2n","tones":[0,1,2,3,4]}}})";
         const double SR = 48000; const int B = 128, NB = (int)(60 * SR / B), WARM = 375;
@@ -890,8 +893,20 @@ static void test_seq() {
         auto pat = [](int salt) { std::string o = "[";   /* 64 steps, probability on half of them, conditions throughout */
             for (int i = 0; i < 64; i++) o += std::string(i ? "," : "") + "[" + std::to_string((i * 3 + salt) % 6 - 1) + "," + std::to_string(i % 5) + ",0,1," + (i % 2 ? "50" : "100") + "," + std::to_string((i + salt) % 12) + "]";
             return o + "]"; };
-        std::vector<std::string> full, base;
+        std::vector<std::string> full, base; std::vector<int> kind;
         for (int k = 0; k < 4; k++) {
+            if (cs == 1 || (cs == 2 && k >= 2)) {   /* a hit point */
+                const std::string P[4] = { std::to_string(5 + k % 3), std::to_string(7 - k % 2), std::to_string(9 + k % 4), std::to_string(3 + k) };
+                const char *RT = R"(,"ratchet":1,"rN":4)";
+                auto vo = [&](bool nw) { std::string o = R"("voices":{)"; const char *NM[4] = { "low", "mid", "high", "rand" };
+                    for (int v = 0; v < 4; v++) o += std::string(v ? "," : "") + "\"" + NM[v] + R"(":{"pulses":)" + P[v] + (v < 2 ? R"(,"stretch":0.5)" : "") + (nw ? RT : "") + "}";
+                    return o + "}"; };
+                full.push_back(R"({"steps":16,"div":"16n","idiom":0.4,"mutate":1,"groove":{"t":"swing16","amt":0.6},"accent":{"len":5,"pulses":2,"rot":1,"db":4},)" + vo(true) +
+                    R"(,"form":{"on":true,"seed":)" + std::to_string(7 + k) + R"(,"fill":4,"vary":0.5,"order":"A B A' X F A B A' X F A B' C X F A","sections":{"A":{"bars":4},"B":{"bars":4},"C":{"bars":2},"F":{"bars":1},"X":{"bars":2}}}})");
+                base.push_back(R"({"steps":16,"div":"16n","idiom":0.4,)" + vo(false) + "}");
+                kind.push_back(0); continue;
+            }
+            kind.push_back(2);
             const std::string A = pat(k), Bp = pat(k + 1), C = pat(k + 2);
             full.push_back(std::string(R"({"melody":{"vary":0.5,"len":64,"steps":)") + A + R"(,"pats":[{"len":64,"steps":)" + Bp + R"(},{"len":64,"steps":)" + C + R"(}],)"
                 R"("chain":[["seq",1],["repeat",0],["invert",0],["retro",0],["rotate",3],["augment",0],["diminish",0],["fragment",8]],"cadence":"auto","breath":2,)" + SL + "},"
@@ -901,8 +916,14 @@ static void test_seq() {
         auto build = [&](const std::vector<std::string> &pts, fs_device *&pc, unsigned &seed) {
             pc = fs_create("piece"); fs_prepare(pc, (float)SR, B); fs_piece_test_hooks(pc, fixed_draw, &seed, nullptr, nullptr);
             const int r = fs_piece_add_route(pc, ROUTE);
-            for (auto &j : pts) {
-                const int h = fs_piece_rhythm_add(pc, j.c_str(), 2);
+            for (size_t pi = 0; pi < pts.size(); pi++) {
+                const std::string &j = pts[pi];
+                const int h = fs_piece_rhythm_add(pc, j.c_str(), kind[pi]);
+                if (kind[pi] == 0) {   /* four 1 s decaying tones, low / mid / high / rand */
+                    const double hz[4] = { 220, 330, 440, 660 }; const int n = (int)SR;
+                    for (int v = 0; v < 4; v++) { short *q = fs_alloc_i16(n); for (int i = 0; i < n; i++) q[i] = (short)(16000 * std::exp(-4.0 * i / n) * std::sin(6.283185307179586 * hz[v] * i / SR)); fs_piece_rhythm_source(pc, h, v, 1, n, q); }
+                    fs_piece_rhythm_gain(pc, h, 1); continue;
+                }
                 const int n = (int)(4 * SR); short *q = fs_alloc_i16(n); uint32_t sd = 5; double lp = 0;
                 for (int i = 0; i < n; i++) { sd = sd * 1664525u + 1013904223u; lp += 0.4 * ((((int)(sd >> 8) - 8388608) / 8388608.0) - lp); q[i] = i < n / 2 ? (short)(16000 * lp) : (short)(12000 * std::sin(6.283185307179586 * 220.0 * i / SR)); }
                 fs_piece_rhythm_source(pc, h, 0, 1, n, q); fs_piece_rhythm_gain(pc, h, 1);
@@ -924,7 +945,7 @@ static void test_seq() {
         /* OVER only when the budget fails and the same points without the new keys do not: a block-for-block loaded PC lifts both */
         const bool added = ma - mb <= 0.02;
         const bool p_ok = p999 < 1.0, o_ok = over15 <= 2, load = (!p_ok && p999b >= 0.95) || (!o_ok && over15b > 2);
-        std::printf("RESULT seqcost case=melody4 p999=%.3f max=%.3f over15=%d mean_ms=%.4f base_mean_ms=%.4f base_p999=%.3f base_max=%.3f base_over15=%d %s\n", p999, sa.back(), over15, ma, mb, p999b, sb.back(), over15b,
+        std::printf("RESULT seqcost case=%s p999=%.3f max=%.3f over15=%d mean_ms=%.4f base_mean_ms=%.4f base_p999=%.3f base_max=%.3f base_over15=%d %s\n", CASE[cs], p999, sa.back(), over15, ma, mb, p999b, sb.back(), over15b,
                     !added ? "OVER" : (p_ok && o_ok) ? "ok" : load ? "LOAD" : "OVER");
     }
     {   /* seq melody form (Part 1 Task 5): Melody plays its form on the transport's bars */

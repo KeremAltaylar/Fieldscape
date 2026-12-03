@@ -222,11 +222,13 @@ def main():
 
     # Q: the sequencer's cost (core/test.cpp test_seq): four grid Melody points beside an arpeggio route, and the maximal patch read
     for line in out.splitlines():
-        m = re.match(r"RESULT seqcost case=melody4 p999=(\S+) max=(\S+) over15=(\d+) mean_ms=(\S+) base_mean_ms=(\S+) base_p999=(\S+) base_max=\S+ base_over15=(\d+) (ok|OVER|LOAD)$", line)
+        m = re.match(r"RESULT seqcost case=(melody4|hits4|mixed4) p999=(\S+) max=(\S+) over15=(\d+) mean_ms=(\S+) base_mean_ms=(\S+) base_p999=(\S+) base_max=\S+ base_over15=(\d+) (ok|OVER|LOAD)$", line)
         if m:
-            row("Q", "sequencer cost, four melody points + an arpeggio route (60 s, 128 frames)",
-                f"p99.9 {m[1]} ms (base {m[6]}), max {m[2]} ms, {m[3]} over 1.5 ms, mean +{float(m[4]) - float(m[5]):.4f} ms over the same points without form",
-                "p99.9 < 1.0 ms, <= 2 blocks over 1.5 ms, added mean <= 0.02 ms", m[8] in ("ok", "LOAD") and int(m[3]) <= 2 and float(m[4]) - float(m[5]) <= 0.02)
+            row("Q", {"melody4": "sequencer cost, four melody points + an arpeggio route (60 s, 128 frames)",
+                      "hits4": "sequencer cost, four hit points (ratchet, stretch, groove, accent, mutate, form) + an arpeggio route (60 s, 128 frames)",
+                      "mixed4": "sequencer cost, two melody + two hit points + an arpeggio route (60 s, 128 frames)"}[m[1]],
+                f"p99.9 {m[2]} ms (base {m[7]}), max {m[3]} ms, {m[4]} over 1.5 ms, mean +{float(m[5]) - float(m[6]):.4f} ms over the same points without the new keys",
+                "p99.9 < 1.0 ms, <= 2 blocks over 1.5 ms, added mean <= 0.02 ms", m[9] in ("ok", "LOAD") and int(m[4]) <= 2 and float(m[5]) - float(m[6]) <= 0.02)
         m = re.match(r"RESULT seqread ms=(\S+) (ok|OVER)$", line)
         if m:
             row("Q", "sequencer patch read, maximal JSON (warm median)", f"{m[1]} ms", "<= 1.0 ms", m[2] == "ok")
