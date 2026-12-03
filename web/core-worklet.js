@@ -113,8 +113,9 @@ registerProcessor("fieldscape-core", FieldscapeCore);
    ({ type: "light", level }). Slow blocks are the core's own count (fs_engine_stats; Date.now()-coarse here, so a block is
    counted slow when it read 3 ms or more: it took over 2 ms of its 2.67). A step needs LIGHT_SHARE of the blocks in the last
    LIGHT_WINDOW s slow: a GC pause or a page load makes a few slow blocks, an overloaded machine (a 2017 MacBook Air on a heavy
-   route) a third or more. Not counted: the first LIGHT_GRACE s after the engine starts, a route starts, or features, an edit
-   or a recording arrive (a cold patch read costs 2-6 ms), nor the LIGHT_SETTLE s after a step. It never steps back up;
+   route) a third or more. Not counted: the first LIGHT_GRACE s after the engine starts, a route starts, or features, an edit,
+   a recording, a pitch track, a role's recording or analysis arrive (a cold patch read costs 2-6 ms), nor the LIGHT_SETTLE s
+   after a step. A steady stream of those (a setter dragging a knob) keeps detection off meanwhile - it errs toward full sound. It never steps back up;
    a reload starts at 0. */
 const LIGHT_WINDOW = 2, LIGHT_SHARE = 0.1, LIGHT_GRACE = 3, LIGHT_SETTLE = 1;
 class FieldscapeEngine extends AudioWorkletProcessor {
@@ -154,7 +155,7 @@ class FieldscapeEngine extends AudioWorkletProcessor {
     this.port.onmessage = (ev) => {
       const m = ev.data;
       try {
-        if (m.type === "features" || m.type === "upsert" || m.type === "source") { this.graceFor(LIGHT_GRACE); }
+        if (m.type === "features" || m.type === "upsert" || m.type === "source" || m.type === "track" || m.type === "analysis" || m.type === "role") { this.graceFor(LIGHT_GRACE); }
         if (m.type === "features" || m.type === "places") {
           const p = this.bytes(m.bytes);
           (m.type === "features" ? x.fs_engine_features : x.fs_engine_places)(this.e, p);

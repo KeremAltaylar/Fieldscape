@@ -38,7 +38,7 @@ try {
     for (let i = 0; i < 100 && !(await ev("!!(window.__fa && __fa.walkTo && window.fsListen && document.body.classList.contains('world'))")); i++) await sleep(300);
     await sleep(2500);
     await ev("fsListen._gate(true), 0"); await sleep(600);
-    const fresh = !(await ev("window.__fa.light || 0")) && !(await ev("!!document.querySelector('.ls-light')"));
+    const fresh = !(await ev("window.__fa.light || 0")) && !(await ev("!!document.querySelector('.ls-light:not([hidden])')"));
     if (slowMs) { await ev(`window.__fa.testSlowMs = ${slowMs}, 0`); }
     const rid = await ev(`__fa.addRoute(${JSON.stringify(ROUTE)}, 'light test')`), R = JSON.stringify(rid);
     await ev(`__fa.patchEdit(${R}, function (p) {
@@ -65,7 +65,7 @@ try {
   for (let i = 0; i < 20; i++) { await sleep(1000); const m = await stats(); slow.push(m ? m.slow : -1); lvl = Math.max(lvl, (await ev("window.__fa.light || 0"))); }
   const per2 = slow.slice(2).map((v, i) => v - slow[i]);
   console.log("this PC: slow blocks so far each second " + JSON.stringify(slow) + "; most in any 2 s " + Math.max(...per2) + " (a step needs 75 of 750)");
-  check("a normal run never engages light mode", lvl === 0 && !(await ev("!!document.querySelector('.ls-light')")), { lvl });
+  check("a normal run never engages light mode", lvl === 0 && !(await ev("!!document.querySelector('.ls-light:not([hidden])')")), { lvl });
 
   /* 2: a slow machine; the reload starts at 0 */
   const b = await start(4);
@@ -94,13 +94,34 @@ try {
       await shot(`light-${who}-${w}`);
     }
   }
-  await s.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(800);
-  await ev("document.getElementById('ls-grip').click(), 0"); await sleep(800);
-  const cb = await chip();
-  check("folded, the bar keeps the chip", !!cb && cb.w > 0 && cb.inside, cb);
-  await shot("light-listener-phone-folded");
+  /* review I1: Sound never moves when the chip appears - its rect with the chip and without (the state's light masked, a GPS
+     fix "HOLDING" shown: the widest head), open and folded, at desk, laptop and phone widths; and nothing spills sideways */
+  await ev(`(function(){ if (fsListen._lightMask) return 0; var o = fsListen.state; fsListen._lightMask = true;
+    fsListen.state = function () { var st = o.apply(this, arguments); if (window.__lightOff) { st.light = 0; } if (window.__holding) { st.gps = { on: true, held: true, acc: 12 }; } return st; }; return 0; })()`);
+  const soundAt = async (on) => { await ev(`window.__lightOff = ${!on}, fsListen._changed(), 0`); await sleep(400); return J(`(function(){
+    var v = function (sel) { return [].filter.call(document.querySelectorAll(sel), function (x) { return x.offsetWidth > 0; })[0]; };
+    var b = v('#ls-sound'), c = v('.ls-light'), r = b.getBoundingClientRect(), row = b.parentNode.getBoundingClientRect();
+    return { x: r.x, y: r.y, w: r.width, chip: !!c, inside: [].every.call(b.parentNode.children, function (k) { var q = k.getBoundingClientRect(); return !q.width || (q.left >= row.left - 1 && q.right <= row.right + 1); }),
+             spill: [].filter.call(b.parentNode.children, function (k) { var q = k.getBoundingClientRect(); return q.width && (q.left < row.left - 1 || q.right > row.right + 1); }).map(function (k) { return k.className + ' ' + k.textContent.slice(0, 20); }),
+             row: [row.left, row.right], page: document.documentElement.scrollWidth - innerWidth }; })()`); };
+  for (const [w, hgt, mob] of [[1440, 900, false], [1024, 700, false], [390, 844, true], [360, 780, true], [320, 640, true]]) {
+    await s.send("Emulation.setDeviceMetricsOverride", { width: w, height: hgt, deviceScaleFactor: mob ? 2 : 1, mobile: mob }); await sleep(700);
+    for (const fold of [false, true]) {
+      if (fold !== (await ev("!!document.querySelector('#ls-bar') && !document.querySelector('#ls-bar').hidden"))) { await ev("document.getElementById('ls-grip').click(), 0"); await sleep(500); }
+      await ev("window.__holding = true, 0");
+      const off = await soundAt(false), on = await soundAt(true);
+      check(`${w} px ${fold ? "folded" : "open"}: Sound stays put when the chip appears, nothing spills (GPS holding)`,
+        !off.chip && on.chip && Math.abs(on.x - off.x) <= 0.5 && Math.abs(on.y - off.y) <= 0.5 && Math.abs(on.w - off.w) <= 0.5 && on.inside && on.page <= 0, { off, on });
+      if (w === 390) await shot(`light-listener-phone-${fold ? "folded" : "open"}`);
+    }
+  }
+  await ev("window.__holding = false, window.__lightOff = false, fsListen._changed(), 0");
+  /* review M6: the sentence reaches a screen reader with the chip, and is announced once */
+  const a11y = await J(`(function(){ var c = document.querySelector('.ls-light'), l = document.getElementById('ls-light-said');
+    return { said: l && l.getAttribute('role') === 'status' && l.textContent, inChip: c && c.querySelector('.ls-vh') && c.querySelector('.ls-vh').textContent }; })()`);
+  check("the chip's sentence is read with it and announced once (a status region)", !!a11y.said && a11y.said.indexOf(TIP) >= 0 && !!a11y.inChip && a11y.inChip.indexOf(TIP) >= 0, a11y);
   await sleep(4000);
-  check("light mode stays engaged", (await ev("window.__fa.light || 0")) === 2 && !!(await ev("document.querySelector('.ls-light')")), await ev("window.__fa.light"));
+  check("light mode stays engaged", (await ev("window.__fa.light || 0")) === 2 && !!(await ev("!!document.querySelector('.ls-light:not([hidden])')")), await ev("window.__fa.light"));
   check("no page errors", errors.length === 0, errors);
 } catch (e) { console.log("FAIL " + (e && e.stack || e)); failed++; }
 finally { ch.kill(); }

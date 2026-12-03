@@ -1234,8 +1234,9 @@ struct Piece : Device {
     /* light mode (fs_piece_light), for a machine that cannot keep up - 0 as set, bit for bit. Measured on the heavy routes
        (metal x3 strum/strum/swells + the master FX): metal's 12 oscillators a voice are half the cost, the master ~12 %, the
        layers' chorus ~4 %. 1: the master FX glide out (30 ms) and stop; metal plays 3 partial pairs, not 6 (glided, the same
-       power). 2: also a chord takes fewer voices of a role's pool (metal its own one, others 3) - the ones over the cap ring
-       out, none is cut - and the layers' chorus glides out. Each level cuts p99.9 by more than a third */
+       power). 2: also a chord sounds on fewer voices of a role's pool (metal its own one, others 3): notes are dealt as at
+       level 0 and those for a voice over the cap are not played - the ones ringing there ring out, none is taken sooner - and
+       the layers' chorus glides out. Each level cuts p99.9 by more than a third */
     int light = 0;
     static const int LIGHT_MAX = 2;
     static int light_pool(int level, int type) {   /* a role's pool voices beside its own at this level */
@@ -2334,7 +2335,9 @@ struct Piece : Device {
     /* C1: a chord's next note's voice - the role's instrument or one of its pool, in turn; busy until the note has rung out */
     Synth *chord_voice(Role &r, double end) {
         Synth *s = r.sy(); if (!s || is_sampler(r.cur)) return s;
-        const int j = (int)(r.deal++ % (light_pool(light, r.cur) + 1)) - 1;
+        const int j = (int)(r.deal++ % (Role::pool_n(r.cur) + 1)) - 1;
+        if (j >= light_pool(light, r.cur)) return nullptr;   /* light mode: dealt as at level 0, a note for a voice over the cap is not
+                                                                 played - no voice is taken sooner than at level 0 (note() skips null) */
         if (j < 0 || !r.synced[r.cur][j]) return s;
         Synth *p = r.pool[r.cur][j].get(); const Envelope *e = p->amp();
         r.busy[r.cur][j] = std::max(r.busy[r.cur][j], end + (e ? e->release : 4) + 0.1);

@@ -56,6 +56,9 @@ header, #panel, #patchbar, #pacerbar, #readout, #markbar, #sheet, #layers-btn { 
   background: var(--panel); border-top: 1px solid var(--hairline); border-radius: 20px 20px 0 0;
 }
 #ls #ls-grip { height: 44px; margin-bottom: calc(-1 * var(--s-2)); padding: 0; border: 0; background: none; display: grid; place-items: center; }
+/* light mode's tag: in the grip's strip, at its right, out of the flow */
+.ls-chip.ls-light { position: absolute; top: 11px; right: var(--s-4); background: var(--panel); }
+.ls-chip.ls-light[hidden] { display: none; }
 #ls-grip span { width: 38px; height: 4px; border-radius: 2px; background: var(--hairline); }
 #ls-walk { display: flex; flex-direction: column; gap: var(--s-3); }
 #ls-walk[hidden], #ls-bar[hidden] { display: none; }
@@ -63,6 +66,8 @@ header, #panel, #patchbar, #pacerbar, #readout, #markbar, #sheet, #layers-btn { 
 .ls-head, .ls-routeline, #ls-bar { display: flex; align-items: center; gap: var(--s-3); }
 .ls-title { flex: 1; min-width: 0; margin: 0; color: var(--ink); font-family: var(--font-display); font-size: var(--t-md); font-weight: 600; line-height: 1.2;
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* read by a screen reader, not shown (light mode's sentence) */
+.ls-vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .ls-note { flex: 1; margin: 0; color: var(--dim); font-size: var(--t-sm); line-height: 1.4; }
 .ls-note b { color: var(--ink); font-weight: 400; }
 .ls-mono, .ls-dist, .ls-chip { font-family: var(--font-mono); }

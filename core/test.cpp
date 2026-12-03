@@ -1218,6 +1218,23 @@ static void test_light() {
         std::printf("light voice cap (simple x3 strum, level 2 at 6 s): first change at %.3f s; steepest bend after %.5f, level 0 %.5f; click %.2f\n",
                     d / 2.0 / SR, bend(sw), bend(sim), click_at(sw, 6, SR));
         assert(d >= (size_t)(6 * SR) * 2 && d < sw.size() && bend(sw) <= bend(sim) * 1.1 && click_at(sw, 6, SR) <= 4);
+        /* review M1: no voice is taken sooner than at level 0 - the notes are dealt as at level 0 and those for a voice over the cap
+           are not played, so what plays after the switch is a subset of level 0's notes (same time, same pitch), about 3 in 5 of a
+           pool of 5 (before the fix every note played, retaking the capped voices) */
+        /* read through fs_piece_roles: the notes sounding now on the sect and v3 roles (notes as played - a note given no voice
+           is not heard). Level 2 from 6 s: at most 3 (its own and 2 of the pool) from 9 s on, once level 0's notes have rung out;
+           level 0 itself shows more (the capped dealing would have retaken voices instead of leaving notes out) */
+        auto most = [&](int level) {
+            unsigned seed = 11; int r; fs_device *pc = make(SIM, "", r, &seed); int m = 0; float o[2 * (2 + 16) + 18];
+            for (int b = 0; b < (int)(14 * SR / B); b++) {
+                if (b == (int)(6 * SR / B)) fs_piece_light(pc, level);
+                fs_piece_walk(pc, r, b / (60 * SR / B), 0); fs_process(pc, B);
+                if (b >= (int)(9 * SR / B)) { fs_piece_roles(pc, o, 16); m = std::max(m, std::max((int)o[18 + 1], (int)o[36 + 1])); }
+            }
+            fs_destroy(pc); return m; };
+        const int m0 = most(0), m2 = most(2);
+        std::printf("light voice cap: most notes sounding at once on a sect / v3 role, level 0 %d, level 2 %d (cap 3)\n", m0, m2);
+        assert(m0 > 3 && m2 <= 3);
     }
     {   /* 4: it only rises (no way back up within a session) */
         const auto a = render(MET, TYP, 8, { { 2, 2 } }), b = render(MET, TYP, 8, { { 2, 2 }, { 4, 0 }, { 5, 1 } });

@@ -63,9 +63,16 @@
   var walk = h("div", { id: "ls-walk" }), bar = h("div", { id: "ls-bar", hidden: true }), holder = h("div", { id: "ls-holder" });
   /* the setter's: the drawing modes under the grip, the publish bar at the foot (both moved in) */
   var tools = h("div", { id: "ls-tools", hidden: true }), pub = h("div", { id: "ls-pub", hidden: true });
-  var panel = h("section", { id: "ls-panel", "aria-label": "Walk" }, [grip, tools, walk, holder, bar, pub]);
+  /* light mode (core-worklet.js): the engine simplified itself on a machine that ran behind. A tag in the grip's strip at the
+     panel's top corner, out of the flow - open or folded, at any width, nothing moves when it appears (Sound least of all). Its
+     sentence is its title and, for a screen reader or a touch, read with it (visually hidden) and announced once */
+  var LIGHT_WHY = "This computer is running behind, so some effects are simplified. Phones and newer computers play the full sound.";
+  var lightSaid = h("p", { id: "ls-light-said", class: "ls-vh", role: "status" });
+  var lightTag = h("span", { class: "ls-chip ls-light", title: LIGHT_WHY, hidden: true }, [h("span", { "aria-hidden": "true", text: "LIGHT MODE" }),
+    h("span", { class: "ls-vh", text: "Light mode: " + LIGHT_WHY })]);
+  var panel = h("section", { id: "ls-panel", "aria-label": "Walk" }, [grip, lightTag, tools, walk, holder, bar, pub]);
   var viewer = h("div", { id: "ls-photos", hidden: true, role: "dialog", "aria-label": "Photos" });
-  var root = h("div", { id: "ls" }, [top, cellsSlot, panel, viewer]);
+  var root = h("div", { id: "ls" }, [top, cellsSlot, panel, viewer, lightSaid]);
   document.getElementById("map").appendChild(root);
   /* the setter card's photo viewer is a dialog that lived in the retired sidebar, where a hidden
      ancestor kept it from ever showing: it moves to the body, once */
@@ -135,12 +142,6 @@
     return btn(st.sound ? "Stop" : st.starting ? "…" : "Sound", { id: "ls-sound", "aria-label": st.sound ? "Stop the sound" : "Play the sound" },
                function () { L.sound(); });
   }
-  /* light mode (core-worklet.js): the engine simplified itself on a machine that ran behind - after Sound (which never moves), panel or bar */
-  function lightChip(st) {
-    if (!st.light) { return null; }
-    return h("span", { class: "ls-chip ls-light", text: "LIGHT MODE",
-                       title: "This computer is running behind, so some effects are simplified. Phones and newer computers play the full sound." });
-  }
   function gpsChip(st) {
     if (!st.gps.on) { return chip("BY HAND"); }
     if (st.gps.acc === null) { return null; }
@@ -159,7 +160,7 @@
       h("span", { class: "ls-level" }, [fill])]);
   }
   function renderWalk(st) {
-    var kids = [h("div", { class: "ls-head" }, [h("h2", { class: "ls-title", text: st.place || "Fieldscape" }), soundButton(st), gpsChip(st), lightChip(st)])];
+    var kids = [h("div", { class: "ls-head" }, [h("h2", { class: "ls-title", text: st.place || "Fieldscape" }), soundButton(st), gpsChip(st)])];
     if (setter && L.mode() === "point") { kids.push(note([ink("Tap the map to place a point."), " Its card opens, to name it and give it a sound."])); }
     if (setter && L.mode() === "route") {
       var nv = L.draftCount();
@@ -204,7 +205,7 @@
     var chord = chordText(st), solo = L.listening(), sp = solo && L.point(solo);
     return [h("button", { type: "button", class: "ls-bartext", "aria-label": "Show the panel", on: { click: function () { folded = false; render(); } } }, [
               h("span", { class: "ls-title", text: sp ? "Listening to " + sp.name : st.place || "Fieldscape" }),
-              chord ? h("span", { class: "ls-note", text: chord }) : null]), soundButton(st), lightChip(st)];
+              chord ? h("span", { class: "ls-note", text: chord }) : null]), soundButton(st)];
   }
 
   /* ---- Places: search, parks with what they hold, routes ---- */
@@ -446,6 +447,8 @@
     if (m !== lastMode) { lastMode = m; if (m !== "select" && view && typeof view !== "object") { view = null; sendHome(true); holder.textContent = ""; } }
     if (m !== "select") { folded = false; }
     grip.hidden = m !== "select";
+    lightTag.hidden = !st.light || grip.hidden;   /* drawing a route or a point, the tools take the strip */
+    if (st.light && !lightSaid.textContent) { lightSaid.textContent = "Light mode. " + LIGHT_WHY; }
     placeName.textContent = st.place || "Open world";
     var card = view && typeof view === "object";
     walk.hidden = folded || !!view; holder.hidden = folded || !view; bar.hidden = !folded;
