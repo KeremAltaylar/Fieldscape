@@ -198,6 +198,15 @@ try {
     setTimeout(function () { mo.disconnect(); ok(JSON.stringify([n, Math.abs(h.getBoundingClientRect().left - x0)])); }, 2000); })`));
   console.log("strip mutations in 2 s, head moved px", JSON.stringify(mut));
   check("the strip is quiet between positions (<= 12 mutations in 2 s, was one a frame) and the head glides", mut[0] <= 12 && mut[1] > 0, mut);
+  /* review M4/M5: a resize re-reads the chips (the head lands on the lit chip), and reduced motion steps the head (no glide) */
+  await s.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await s.send("Emulation.setDeviceMetricsOverride", { width: 1300, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(600);
+  const rm = JSON.parse(await ev(`JSON.stringify((function () { var h = document.querySelector('#rp-body .seq-head'), c = document.querySelector('#rp-body .seq-chip.play'), hb = h.getBoundingClientRect(), cb = c.getBoundingClientRect();
+    return [h.getAnimations().length, hb.left >= cb.left - 2 && hb.left <= cb.right + 2]; })())`));
+  check("after a resize under reduced motion: no glide, the head on the lit chip", rm[0] === 0 && rm[1], rm);
+  await s.send("Emulation.setEmulatedMedia", { features: [] });
+  await s.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(600);
+  check("motion allowed again: the head glides", await ev("document.querySelector('#rp-body .seq-head').getAnimations().length === 1"), null);
   /* keyboard */
   await ev("document.querySelector('#rp-body .seq-chip').focus(), 0");
   await key("ArrowRight", "ArrowRight", 39);

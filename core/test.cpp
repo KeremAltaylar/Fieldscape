@@ -35,6 +35,72 @@ static std::string dump_ref(const Json *j) {   /* seq 1b: engine.cpp's dump befo
     default: { std::string o = "{"; for (size_t i = 0; i < j->obj.size(); i++) { if (i) o += ","; Json k; k.kind = Json::STR; k.str = j->obj[i].first; o += dump_ref(&k) + ":" + dump_ref(&j->obj[i].second); } return o + "}"; }
     }
 }
+/* seq 1b review I1: json.hpp's parser before seq 1b (52d6263), verbatim - the trees Json::parse must still build */
+static void ref_ws(const char *&p) { while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') p++; }
+static bool ref_value(const char *&p, Json &out) {
+    ref_ws(p);
+    if (*p == '{') {
+        p++; out.kind = Json::OBJ; ref_ws(p);
+        if (*p == '}') { p++; return true; }
+        for (;;) {
+            ref_ws(p); Json key;
+            if (*p != '"' || !ref_value(p, key)) return false;
+            ref_ws(p); if (*p != ':') return false; p++;
+            Json v; if (!ref_value(p, v)) return false;
+            out.obj.emplace_back(key.str, std::move(v));
+            ref_ws(p);
+            if (*p == ',') { p++; continue; }
+            if (*p == '}') { p++; return true; }
+            return false;
+        }
+    }
+    if (*p == '[') {
+        p++; out.kind = Json::ARR; ref_ws(p);
+        if (*p == ']') { p++; return true; }
+        for (;;) {
+            Json v; if (!ref_value(p, v)) return false;
+            out.arr.push_back(std::move(v));
+            ref_ws(p);
+            if (*p == ',') { p++; continue; }
+            if (*p == ']') { p++; return true; }
+            return false;
+        }
+    }
+    if (*p == '"') {
+        p++; out.kind = Json::STR;
+        while (*p && *p != '"') {
+            if (*p == '\\' && p[1]) {
+                p++;
+                char c = *p;
+                if (c == 'n') out.str += '\n'; else if (c == 't') out.str += '\t';
+                else if (c == 'u') { unsigned cp = (unsigned)std::strtoul(std::string(p + 1, 4).c_str(), nullptr, 16); p += 4;
+                    if (cp < 0x80) out.str += (char)cp;
+                    else if (cp < 0x800) { out.str += (char)(0xC0 | (cp >> 6)); out.str += (char)(0x80 | (cp & 63)); }
+                    else { out.str += (char)(0xE0 | (cp >> 12)); out.str += (char)(0x80 | ((cp >> 6) & 63)); out.str += (char)(0x80 | (cp & 63)); } }
+                else out.str += c;
+                p++;
+            } else out.str += *p++;
+        }
+        if (*p == '"') p++;
+        return true;
+    }
+    if (!std::strncmp(p, "true", 4)) { p += 4; out.kind = Json::BOOL; out.b = true; return true; }
+    if (!std::strncmp(p, "false", 5)) { p += 5; out.kind = Json::BOOL; out.b = false; return true; }
+    if (!std::strncmp(p, "null", 4)) { p += 4; out.kind = Json::NUL; return true; }
+    char *end = nullptr;
+    out.num = std::strtod(p, &end);
+    if (end == p) return false;
+    out.kind = Json::NUM; p = end;
+    return true;
+}
+static Json parse_ref(const char *text) { const char *p = text; Json j; if (text) ref_value(p, j); return j; }
+/* two trees the same: kinds, keys in order, strings, and every number bit for bit (-0 included) */
+static bool json_same(const Json &a, const Json &b) {
+    if (a.kind != b.kind || a.b != b.b || a.str != b.str || std::memcmp(&a.num, &b.num, 8) || a.arr.size() != b.arr.size() || a.obj.size() != b.obj.size()) return false;
+    for (size_t i = 0; i < a.arr.size(); i++) if (!json_same(a.arr[i], b.arr[i])) return false;
+    for (size_t i = 0; i < a.obj.size(); i++) if (a.obj[i].first != b.obj[i].first || !json_same(a.obj[i].second, b.obj[i].second)) return false;
+    return true;
+}
 static double fixed_draw(void *p) { unsigned *s = (unsigned *)p; *s = *s * 1664525u + 1013904223u; return (*s >> 8) / 16777216.0; }
 static void log_note(void *p, int role, double f, double, double, double) { ((NoteLog *)p)->f.push_back(f); ((NoteLog *)p)->role.push_back(role); }
 static NoteLog walk_notes(const char *patch, int default_tuning) {
@@ -1044,6 +1110,41 @@ static void test_seq() {
                     assert(std::memcmp(&want, &g1, 8) == 0 && std::memcmp(&want, &g2, 8) == 0);
                 }
                 std::printf("seq 1b json: json_dump's text = the old dump's; the parse's integer path = strtod's values\n");
+            }
+            {   /* review I1: the new parse against the old over a corpus - the repo's stored features (each, and whole), the test's
+                   rhythms, form and route patches, every byte-truncated prefix of a few (malformed input, partial trees), edge tokens.
+                   Same tree (numbers bit for bit), and json_dump's text = the old dump's. Inputs carry 8 NULs after their end: a
+                   truncated "\u" reads 4 bytes on (both parsers alike - stored JSON comes from JSON.stringify, never truncated) */
+                long n_in = 0, n_pre = 0;
+                auto check = [&](const std::string &x) {
+                    const std::string pad = x + std::string(8, '\0');
+                    const Json a = Json::parse(pad.c_str()), b = parse_ref(pad.c_str());
+                    if (!json_same(a, b) || json_dump(&a) != dump_ref(&b)) { std::printf("json differs on: %.200s\n", x.c_str()); assert(false); }
+                    n_in++; };
+                auto file = [](const char *path) { std::string s; if (FILE *f = std::fopen(path, "rb")) { char b[65536]; size_t k; while ((k = std::fread(b, 1, sizeof b, f)) > 0) s.append(b, k); std::fclose(f); } return s; };
+                const char *ROUTE = R"({"version":17,"tempo":96,"key":50,"prog":[{"r":0,"q":"m7"},{"r":5,"q":"maj7"},{"r":7,"q":"7"},{"r":0,"q":"m9"}],"voice":{"on":true,"synth":"fm"},"sect":{"on":true,"synth":"fm"},"v3":{"on":true,"synth":"am"},"zones":{"on":false},"bed":{"on":false},"comp":{"voice":{"style":"arpeggio","rate":"16n"}},"mfx":{"ret":1,"phase":{"mix":1},"comb":{"mix":1},"cloud":{"mix":1,"freeze":0},"echo":{"mix":1,"fb":0.5},"space":{"mix":1},"mods":[{"src":"lfo1","dst":"comb.hz","amt":0.2},{"src":"env","dst":"cloud.dens","amt":-0.3}]},"rfx":{"drive":0,"delayWet":0,"revWet":0,"cutoff":20000}})";
+                std::vector<std::string> small = { NEWR, OLDR, FORM, ROUTE };
+                int files = 0;
+                for (const char *path : { "places.geojson", "forest.geojson", "archive-export.geojson", "archive-backup-2026-09-04.geojson" }) {
+                    const std::string s = file(path); if (s.empty()) continue;
+                    files++; check(s);
+                    const Json fc = parse_ref(s.c_str()); const Json *fs = fc.get("features");
+                    for (size_t i = 0; fs && i < fs->size(); i++) {   /* each feature, as the page posts one (upsert) */
+                        const std::string one = dump_ref(fs->at(i)); check(one);
+                        if (i < 3) small.push_back(one);
+                    }
+                }
+                assert(files >= 1);   /* places.geojson is in the repo */
+                for (const auto &x : small) check(x);
+                for (size_t k = 0; k < 4; k++) for (size_t c = 0; c <= small[k].size(); c++) { check(small[k].substr(0, c)); n_pre++; }
+                for (const char *t : { "[1 ]", "[1\n]", "[1\r]", "[1\t]", "5", " 5 ", "-", "[-]", "1e5", "[1E+2]", "+5", "[+5]", "[1:2]", "[12abc]", "[1.]", "[.5]",
+                                       "-0", "[-0]", "[-0.0]", "{\"k\":-0}", "999999999999999", "-999999999999999", "1234567890123456", "[12345678901234567890]",
+                                       "[1.5e-300]", "[1e400]", "[-1e400]", "[0x10]", "[007]", "[inf]", "[nan]", "\"\xC3\xA9\xF0\x9F\x98\x80\"",
+                                       "\"\\u00e9\\ud83d\\ude00\\u0041\\n\\t\\\"\\\\\\/\"", "\"\\u00\"", "\"\\", "{}", "[]", " { } ", "[1]x", "{\"a\":1}garbage",
+                                       "{\"a\":1,}", "[,]", "", "{\"a\" 1}", "[1,2", "[\"x", "nul", "tru", "fals", "[true,false,null]", "{\"a\":{\"b\":[[]]}}",
+                                       "{\"a\":1,\"a\":2}", "\t[\r1\t]\n", "[1\f]", "[1\v]" })
+                    check(t);
+                std::printf("seq 1b json corpus: %ld inputs (%d stored files whole and per feature, %ld truncated prefixes, edge tokens) - same trees, numbers bit for bit, same dump\n", n_in, files, n_pre);
             }
         }
         for (int sl = 0; sl < 2; sl++) for (int e = 0; e < 4; e++) {

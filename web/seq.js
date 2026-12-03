@@ -139,6 +139,7 @@
         track.appendChild(add);
       }
       head = el("span", "seq-head"); track.appendChild(head);
+      if (window.ResizeObserver) { new ResizeObserver(function () { shown = null; }).observe(track); }   /* seq 1b review: a resize re-reads the chips */
       root.appendChild(track);
       prev = el("span", "seq-preview"); prev.hidden = true; root.appendChild(prev);
     }
@@ -220,7 +221,7 @@
       /* seq 1b (Kerem heard clicks on a 2017 MacBook Air, Safari): the DOM is touched only when the bar or the clock changes -
          every frame did a querySelectorAll per chip and moved the head by `left` (a layout a frame). The head glides through
          its bar as a Web Animation of transform, which the compositor runs. */
-      var key = idx + ":" + barIn + ":" + !lv + ":" + !!(o.sound && o.sound());
+      var key = idx + ":" + barIn + ":" + !lv + ":" + !!(o.sound && o.sound()) + ":" + barMs;   /* a tempo change re-times the glide */
       if (key === shown) { return; }
       shown = key;
       var ch = chips[idx], n = ch ? +ch.style.getPropertyValue("--bars") || 1 : 1, x0 = ch ? ch.offsetLeft + 6 : 0, w = ch ? ch.offsetWidth - 12 : 0;   /* read before any write */
@@ -235,7 +236,10 @@
         var at = function (q) { return "translateX(" + (x0 + w * Math.min(1, q / n)) + "px)"; };
         if (anim) { anim.cancel(); }
         head.style.transform = at(barIn + frac);
-        if (head.animate) { anim = head.animate([{ transform: at(barIn + frac) }, { transform: at(lv ? barIn + 0.95 : barIn + 1) }], { duration: Math.max(1, barMs * ((lv ? 0.95 : 1) - frac)), easing: "linear", fill: "forwards" }); }
+        var still = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;   /* reduced motion: the head steps bar by bar */
+        if (head.animate && !still) {
+          anim = head.animate([{ transform: at(barIn + frac) }, { transform: at(lv ? barIn + 0.95 : barIn + 1) }], { duration: Math.max(1, barMs * ((lv ? 0.95 : 1) - frac)), easing: "linear", fill: "forwards" });
+        }
       }
       if (head.classList.contains("preview") !== !lv) { head.classList.toggle("preview", !lv); }
       if (prev.hidden !== !!lv) { prev.hidden = !!lv; }

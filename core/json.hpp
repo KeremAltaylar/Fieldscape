@@ -1,4 +1,5 @@
-/* Just enough JSON to read a feature's patch and rhythm (main thread only). */
+/* Just enough JSON to read a feature's patch and rhythm. On the web it runs on the AUDIO thread (the worklet's message handler:
+   fs_engine_upsert, fs_piece_rhythm_config, a setter's edit) - keep it cheap; seq 1b measured it (core/test.cpp "seq 1b"). */
 #pragma once
 #include <cmath>
 #include <cstdio>
