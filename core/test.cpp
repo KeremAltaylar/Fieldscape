@@ -645,19 +645,34 @@ static void test_seq_rhythm() {
         const auto aa = keep(a, inA), bb = keep(b, inA);
         std::printf("seq rhythm 2: density - X (0.15) bars: %d onsets in 4 bars, worst %d a bar per hit (limit 2); an A bar %d; A's %zu onsets %s the no-form render's\n", xon, worst, aon, aa.size(), same(aa, bb) ? "equal" : "DIFFER from");
         RCHK(2, xon > 0 && aon > xon / 4 && same(aa, bb) && !aa.empty()); }
-    /* 3 fills: fill 4 - bars 3 and 7 carry more mid + high than bars 2 and 6; low unchanged */
+    /* distinct (step, hit) onsets by bar - a ratchet's repeats are one onset */
+    auto steps_by_bar = [](const std::vector<On> &v, int s0, int s1, int bars) {
+        std::set<std::pair<long long, int>> d; for (auto &o : v) if (o.k < 16LL * bars && o.s >= s0 && o.s <= s1) d.insert({ o.k, o.s });
+        std::vector<int> c(bars, 0); for (auto &x : d) c[x.first / 16]++; return c; };
+    /* 3 fills: fill 4 - bars 3 and 7 carry mid x2 and high x2 (3+5 -> 6+10 steps of 16); low unchanged */
     {   const std::string V = R"("low":{"pulses":4},"mid":{"pulses":3},"high":{"pulses":5},"rand":{"pulses":0})";
         const auto a = run(pt(V, "", R"({"on":true,"fill":4,"order":"A","sections":{"A":{"bars":8}}})"), 8), b = run(pt(V, "", R"({"on":true,"order":"A","sections":{"A":{"bars":8}}})"), 8);
-        int mh[8] = {}; for (auto &o : a) if (o.k < 128 && (o.s == 1 || o.s == 2)) mh[o.k / 16]++;
+        const std::vector<int> mh = steps_by_bar(a, 1, 2, 8);
         auto low = [](const On &o) { return o.s == 0; };
         std::printf("seq rhythm 3: fill 4 - mid+high onsets by bar %d %d %d [%d] %d %d %d [%d]; low %s\n", mh[0], mh[1], mh[2], mh[3], mh[4], mh[5], mh[6], mh[7], same(keep(a, low), keep(b, low)) ? "identical to no fill" : "CHANGED");
-        RCHK(3, mh[3] > mh[2] && mh[7] > mh[6] && same(keep(a, low), keep(b, low))); }
-    /* 4 build 2 before A -> B (and B -> A): the two bars before a change carry more than the two before them */
+        for (int b = 0; b < 8; b++) RCHK(3, mh[b] == (b % 4 == 3 ? std::min(16, 2 * 3) + std::min(16, 2 * 5) : 3 + 5));
+        RCHK(3, same(keep(a, low), keep(b, low))); }
+    /* 4 build 2 before A -> B (and B -> A): per step, pulses x section density x(1 + 0.5u), u rising linearly over the 2 bars - the exact step counts */
     {   const std::string V = R"("low":{"pulses":4},"mid":{"pulses":3},"high":{"pulses":5},"rand":{"pulses":0})";
         const auto a = run(pt(V, R"("build":2)", R"({"on":true,"order":"A B","sections":{"A":{"bars":4},"B":{"bars":4}}})"), 8);
-        int c[8] = {}; for (auto &o : a) if (o.k < 128) c[o.k / 16]++;
-        std::printf("seq rhythm 4: build 2 - onsets by bar %d %d [%d %d] %d %d [%d %d]\n", c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]);
-        RCHK(4, c[2] + c[3] > c[0] + c[1] && c[6] + c[7] > c[4] + c[5] && c[3] >= c[2]); }
+        const std::vector<int> c = steps_by_bar(a, 0, 2, 8);
+        auto eu = [](int k, int n, int rot, int at) { int acc = 0, i0 = (((at + rot) % n) + n) % n; bool o = false;   /* rotated(euclid(k, n), rot)[at], as the core's */
+            for (int i = 0; i <= i0; i++) { if (k <= 0) o = false; else if (k >= n) o = true; else { acc += k; o = acc >= n; if (o) acc -= n; } } return o; };
+        const int P[3] = { 4, 3, 5 }, ROT[3] = { 0, 2, 1 };   /* the hits' default rotates */
+        int want[8] = {};
+        for (int k = 0; k < 128; k++) {
+            const int tc = 4 - (k / 16) % 4, kb = k % 16; const double u = tc <= 2 ? 1 - (tc - kb / 16.0) / 2 : -1;
+            for (int s = 0; s < 3; s++) want[k / 16] += eu(std::min(16, (int)std::lround(P[s] * (double)((k / 16) % 8 < 4 ? 1.0f : 1.3f) * (u < 0 ? 1 : 1 + 0.5 * u))), 16, ROT[s], kb);   /* B: density 1.3 (a float) */
+        }
+        std::printf("seq rhythm 4: build 2 - step onsets by bar %d %d [%d %d] %d %d [%d %d] (want %d %d [%d %d] %d %d [%d %d])\n", c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
+                    want[0], want[1], want[2], want[3], want[4], want[5], want[6], want[7]);
+        for (int b = 0; b < 8; b++) RCHK(4, c[b] == want[b]);
+        RCHK(4, want[2] + want[3] > want[0] + want[1]); }
     /* 5 ratchets: ratchet 1 rN 4 at 16n - 90 bpm 4 onsets 41.7 ms apart, 160 bpm 3 (31.25 ms >= 25), -2 dB each; no click at a retrigger */
     {   const std::string J = pt(R"("low":{"pulses":16,"ratchet":1,"rN":4})" + OFF, "", "{}");
         for (int tempo : { 90, 160 }) {
@@ -730,7 +745,14 @@ static void test_seq_rhythm() {
         const auto xs = keep(x, late), ys = keep(y, late);
         std::printf("seq rhythm 8: mutate 0.5 - 34 loops, at most %d steps from the original (limit 2), %d loops equal to the one before (inside a 16-loop replay), %d of 2 replay starts differ from the loop before; added at bar 9: from bar 11 %zu onsets %s\n",
                     maxd, same_in, bnd, ys.size(), same(xs, ys) ? "identical" : "DIFFER");
-        RCHK(8, maxd >= 1 && same(xs, ys) && !ys.empty()); }
+        RCHK(8, maxd >= 1 && same(xs, ys) && !ys.empty());
+        /* form on, one 16-bar section, len 2: 128 loops - the replay restarts at loop 64; added at bar 9 (loop 72) as from bar 0 */
+        const std::string L = pt(R"("low":{"pulses":1,"len":2})" + OFF, R"("mutate":1)", R"({"on":true,"order":"A","sections":{"A":{"bars":16}}})");
+        const auto p = run(L, 11), q = run(L, 11, 9 * BAR);
+        auto late10 = [](const On &z) { return z.k >= 160; };
+        const auto ps = keep(p, late10), qs = keep(q, late10);
+        std::printf("seq rhythm 8: form on, len 2, 128 loops a section - added at bar 9 (loop 72, past the 64-loop restart): from bar 10 %zu onsets %s\n", qs.size(), same(ps, qs) ? "identical" : "DIFFER");
+        RCHK(8, same(ps, qs) && !qs.empty()); }
     /* 9 A-3: every feature on - twice identical, another global draw seed bit-identical, another form seed different; a join plays the same */
     {   auto full = [](int seed) { return std::string(R"({"steps":16,"idiom":0.4,"mutate":0.5,"build":2,"groove":{"t":"swing16","amt":0.6},"accent":{"len":5,"pulses":2,"rot":1,"db":4},)")
             + R"("voices":{"low":{"pulses":5,"len":12,"ratchet":0.3,"rN":3,"stretch":0.5},"mid":{"pulses":3,"len":7,"ratchet":0.5,"rN":4},"high":{"pulses":7,"len":16,"ratchet":0.2},"rand":{"pulses":2,"len":9}},)"
@@ -749,7 +771,8 @@ static void test_seq_rhythm() {
         std::vector<float> au; const auto v = run(J, 9, 0, 11, 90, nullptr, &au);
         auto rms = [&](double t0) { double e = 0; long n = 0; for (long i = (long)(t0 * SR); i < (long)((t0 + BAR) * SR); i++, n++) e += (double)au[2 * i] * au[2 * i]; return 10 * std::log10(e / n + 1e-30); };
         double worst = 0, wo = 0; int mid[9] = {};
-        for (auto &o : v) { if (o.k < 144 && o.s == 1) mid[o.k / 16]++; if (o.t > 0.6 && o.t < 9 * BAR) wo = std::fmax(wo, click_at(au, o.t, SR)); }
+        { const std::vector<int> d = steps_by_bar(v, 1, 1, 9); for (int b = 0; b < 9; b++) mid[b] = d[b]; }
+        for (auto &o : v) { if (o.t > 0.6 && o.t < 9 * BAR) wo = std::fmax(wo, click_at(au, o.t, SR)); }
         for (int b = 1; b <= 8; b++) {
             const double c = click_at(au, b * BAR, SR), ring = 10 * std::log10(std::pow(peak(au, b * BAR - 0.05, b * BAR), 2) + 1e-30);
             worst = std::fmax(worst, c);
@@ -759,7 +782,7 @@ static void test_seq_rhythm() {
         }
         for (int b : { 2, 6 }) RCHK(10, std::fabs(rms(b * BAR) - rms((b - 1) * BAR)) <= 1);   /* A -> B, neither a fill */
         std::printf("seq rhythm 10: mid onsets by bar %d %d %d [%d] %d %d %d [%d]; worst click at any onset %.2f\n", mid[0], mid[1], mid[2], mid[3], mid[4], mid[5], mid[6], mid[7], wo);
-        RCHK(10, mid[3] > mid[2] && mid[7] > mid[6]); }
+        for (int b = 0; b < 8; b++) RCHK(10, mid[b] == (b % 4 == 3 ? 6 : 3)); }
     int bad = 0; for (int t = 1; t <= 10; t++) { if (rf_n[t]) std::printf("seq rhythm %d: FAILED (%d checks)\n", t, rf_n[t]); bad += rf_n[t]; }
     assert(bad == 0);
 }

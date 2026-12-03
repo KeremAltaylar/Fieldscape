@@ -373,7 +373,7 @@ static int gcd(int a, int b) { while (b) { int t = a % b; a = b; b = t; } return
 static void build_sentence(RhythmCfg &r, int steps, Rng &rnd) {
     static const double BAND[4][2] = { { 0.05, 0.16 }, { 0.16, 0.34 }, { 0.28, 0.55 }, { 0.04, 0.28 } };
     for (int var = 0; var < 4; var++) {
-        Combo out[4];
+        Combo out[4], seen[4];
         for (int s = 0; s < 4; s++) {
             int k = (int)std::round(steps * (BAND[s][0] + rnd() * (BAND[s][1] - BAND[s][0])));
             if (k < 1) k = 1;
@@ -385,11 +385,10 @@ static void build_sentence(RhythmCfg &r, int steps, Rng &rnd) {
             out[s].pulses = k < steps ? k : steps;
             out[s].rotate = rnd() < 0.45 ? 0 : (int)std::floor(rnd() * steps);
         }
-        std::vector<std::pair<int, int>> seen;
-        for (int s = 0; s < 4; s++) {
+        for (int s = 0; s < 4; s++) {   /* a combo met before (as it was met) moves its rotate; no allocation (on the web the patch read runs on the audio thread) */
             Combo &c = out[s];
-            for (auto &q : seen) if (q.first == c.pulses && q.second == c.rotate) { c.rotate = (c.rotate + 1 + (int)std::floor(rnd() * 3)) % steps; break; }
-            seen.push_back({ c.pulses, c.rotate });
+            for (int q = 0; q < s; q++) if (seen[q].pulses == c.pulses && seen[q].rotate == c.rotate) { c.rotate = (c.rotate + 1 + (int)std::floor(rnd() * 3)) % steps; break; }
+            seen[s] = c;
         }
         for (int s = 0; s < 4; s++) r.sentence[s][var] = out[s];
     }
