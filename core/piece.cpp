@@ -326,7 +326,8 @@ static void patch_of(const Json *p, Patch &P, GainMemo *memo = nullptr) {
 
 /* ------------------------------------------------------------------ rhythm (rhythmOf) */
 static const char *const HIT_SLOTS[4] = { "low", "mid", "high", "rand" };
-struct HitCfg { int pulses, rotate; double gain, pitch, crush, drive; Div delayDiv; double delayFb, delayWet, stretch; };
+struct HitCfg { int pulses, rotate; double gain, pitch, crush, drive; Div delayDiv; double delayFb, delayWet, stretch;
+    uint8_t len = 0 /* 0: steps */; float ratchet = 0; uint8_t rN = 2; };   /* seq 2: the hit's own cycle, ratchet chance and repeats */
 struct GrainCfg { double pulses, rotate, offset, grain, count, spread, scatter, gain, pitch, vary, roam, attack, decay, sustain, release, mix = 1; };
 struct Combo { int pulses, rotate; };
 /* 2026-10-29, the fourth device (Melody): a 16-step line of slices of the recording, each re-pitched to a degree of the chord
@@ -349,6 +350,9 @@ struct RhythmCfg {
     double eq[5][3] = {}; double env[4] = {}; bool env_on = false;   /* Test 15: the point's EQ; each hit's note envelope */
     HitCfg v[4]; GrainCfg g; MelCfg m; Combo sentence[4][4]; bool has_sentence = false;
     bool grid = false; form::Cfg form;   /* seq 1: grid = form.present (rhythm.form) */
+    uint8_t groove = 0 /* straight swing16 swing8 shuffle layback */; float groove_amt = 0;   /* seq 2: rhythm's groove, accents, mutation, build */
+    struct { uint8_t len = 0, pulses = 0, rot = 0; float db = 0; } accent;
+    float mutate = 0; uint8_t build = 0;
 };
 static_assert(std::is_trivially_copyable<RhythmCfg>::value, "copied through the inbox");
 
@@ -392,6 +396,8 @@ static void build_sentence(RhythmCfg &r, int steps, Rng &rnd) {
     r.has_sentence = true;
 }
 
+static double fnum(const Json *x, double def, double lo, double hi) {   /* a number, else def; clamped, never NaN */
+    const double v = x && x->kind == Json::NUM && std::isfinite(x->num) ? x->num : def; return v < lo ? lo : v > hi ? hi : v; }
 static void rhythm_of(const Json *j, RhythmCfg &r, Rng &rnd) {
     static const HitCfg DV[4] = {
         { 8, 0, 1.00, 0, 0, 0, div_of("8n"), 0, 0, 0 }, { 13, 2, 0.80, 0, 0, 0, div_of("8n"), 0, 0, 0 },
@@ -413,6 +419,20 @@ static void rhythm_of(const Json *j, RhythmCfg &r, Rng &rnd) {
         r.v[s] = v ? HitCfg{ (int)v->n("pulses", d.pulses), (int)v->n("rotate", d.rotate), v->n("gain", d.gain), v->n("pitch", 0),
                              v->n("crush", 0), v->n("drive", 0), div_of(v->s("delayDiv", "8n")), v->n("delayFb", 0), v->n("delayWet", 0),
                              v->n("stretch", 0) } : d;
+        if (v) {   /* seq 2: len 0 = steps; junk is the default, out of range clamps */
+            r.v[s].len = (uint8_t)fnum(v->get("len"), 0, 0, 64); r.v[s].ratchet = (float)fnum(v->get("ratchet"), 0, 0, 1); r.v[s].rN = (uint8_t)fnum(v->get("rN"), 2, 2, 4);
+        }
+    }
+    r.groove = 0; r.groove_amt = 0; r.accent = {}; r.mutate = (float)fnum(j ? j->get("mutate") : nullptr, 0, 0, 1); r.build = (uint8_t)std::lround(fnum(j ? j->get("build") : nullptr, 0, 0, 4));
+    if (const Json *g = j ? j->get("groove") : nullptr) if (g->kind == Json::OBJ) {
+        static const char *const GR[5] = { "straight", "swing16", "swing8", "shuffle", "layback" };
+        const Json *t = g->get("t");
+        if (t && t->kind == Json::STR) for (int k = 0; k < 5; k++) if (t->str == GR[k]) r.groove = (uint8_t)k;
+        r.groove_amt = (float)fnum(g->get("amt"), 0, 0, 1);
+    }
+    if (const Json *a = j ? j->get("accent") : nullptr) if (a->kind == Json::OBJ) {
+        r.accent.len = (uint8_t)fnum(a->get("len"), 0, 0, 64); r.accent.pulses = (uint8_t)fnum(a->get("pulses"), 0, 0, 64);
+        r.accent.rot = (uint8_t)fnum(a->get("rot"), 0, 0, 63); r.accent.db = (float)fnum(a->get("db"), 0, 0, 9);
     }
     const Json *ss = j ? j->get("sentenceSet") : nullptr;
     r.has_sentence = false;
@@ -3772,8 +3792,12 @@ void fs_piece_test_route_rgains(fs_device *d, int i, float *out) {
 long long fs_piece_test_fx_runs(fs_device *d) { Piece *p = P(d); if (!p) return -1; std::lock_guard<std::mutex> g(p->mu); return p->m_runs; }
 void fs_piece_test_rhythm_cfg(const char *rhythm_json, char *out, int size) {
     Json j = Json::parse(rhythm_json); RhythmCfg r; Rng rnd; rhythm_of(j.kind == Json::OBJ ? &j : nullptr, r, rnd);
-    const MelCfg &m = r.m; std::string o; char b[64];
-    std::snprintf(b, sizeof b, "{\"grid\":%d,\"npat\":%d,\"nchain\":%d,\"cadence\":%d,\"breath\":%d,\"pats\":[", r.grid, m.npat, m.nchain, m.cadence, m.breath); o += b;
+    const MelCfg &m = r.m; std::string o; char b[96];
+    std::snprintf(b, sizeof b, "{\"rh\":{\"groove\":%d,\"groove_amt\":%g,\"mutate\":%g,\"build\":%d,", r.groove, (double)r.groove_amt, (double)r.mutate, r.build); o += b;
+    std::snprintf(b, sizeof b, "\"accent\":{\"len\":%d,\"pulses\":%d,\"rot\":%d,\"db\":%g},\"v\":[", r.accent.len, r.accent.pulses, r.accent.rot, (double)r.accent.db); o += b;
+    for (int s = 0; s < 4; s++) { std::snprintf(b, sizeof b, "%s{\"len\":%d,\"ratchet\":%g,\"rN\":%d}", s ? "," : "", r.v[s].len, (double)r.v[s].ratchet, r.v[s].rN); o += b; }
+    o += "]},";
+    std::snprintf(b, sizeof b, "\"grid\":%d,\"npat\":%d,\"nchain\":%d,\"cadence\":%d,\"breath\":%d,\"pats\":[", r.grid, m.npat, m.nchain, m.cadence, m.breath); o += b;
     for (int p = 0; p < 3; p++) {
         std::snprintf(b, sizeof b, "%s{\"len\":%d,\"st\":[", p ? "," : "", m.pat[p].len); o += b;
         for (int i = 0; i < 64; i++) { const MelStep &s = m.pat[p].st[i]; std::snprintf(b, sizeof b, "%s[%d,%d,%d,%d,%d,%d]", i ? "," : "", s.d, s.s, s.o, s.acc, s.p, s.c); o += b; }

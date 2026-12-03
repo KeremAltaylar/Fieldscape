@@ -1165,6 +1165,53 @@ static void test_seq() {
             assert(n.smooth <= o.smooth * 1.05 + 1e-3 && n.peak <= o.peak * 1.1 && n.over == 0);
         }
     }
+    {   /* seq rhythm cfg (Part 2 Task 1): cycles, ratchets, groove, accents, mutation and build read into the config */
+        static char out[32768];
+        auto cfg = [](const std::string &js) { fs_piece_test_rhythm_cfg(js.c_str(), out, sizeof out); Json j = Json::parse(out); assert(j.kind == Json::OBJ); return j; };
+        auto hv = [](const Json &j, int s, const char *k) { return j.get("rh")->get("v")->at(s)->n(k, -999); };
+        const Json a = cfg(R"({"groove":{"t":"shuffle","amt":0.6},"accent":{"len":7,"pulses":3,"rot":2,"db":4.5},"mutate":0.5,"build":3,"swing":0.9,)"
+                           R"("voices":{"low":{"len":12,"ratchet":0.25,"rN":3},"mid":{"len":64,"ratchet":1,"rN":4},"high":{"len":1,"ratchet":0.5,"rN":2},"rand":{"len":33}}})");
+        const double R = a.get("rh")->n("groove", -1);
+        assert(R == 3 && a.get("rh")->n("groove_amt", -1) == 0.6 && a.get("rh")->n("mutate", -1) == 0.5 && a.get("rh")->n("build", -1) == 3);
+        const Json *ac = a.get("rh")->get("accent");
+        assert(ac->n("len", -1) == 7 && ac->n("pulses", -1) == 3 && ac->n("rot", -1) == 2 && ac->n("db", -1) == 4.5);
+        assert(hv(a, 0, "len") == 12 && hv(a, 0, "ratchet") == 0.25 && hv(a, 0, "rN") == 3 && hv(a, 1, "len") == 64 && hv(a, 1, "ratchet") == 1 && hv(a, 1, "rN") == 4);
+        assert(hv(a, 2, "len") == 1 && hv(a, 2, "rN") == 2 && hv(a, 3, "len") == 33 && hv(a, 3, "ratchet") == 0 && hv(a, 3, "rN") == 2);
+        const char *G[5] = { "straight", "swing16", "swing8", "shuffle", "layback" };
+        for (int g = 0; g < 5; g++) assert(cfg(std::string(R"({"groove":{"t":")") + G[g] + R"("}})").get("rh")->n("groove", -1) == g);
+        /* absent: today's values (the old swing key stays unread) */
+        for (const char *js : { "{}", R"({"swing":0.7,"voices":{"low":{"pulses":5}}})" }) {
+            const Json d = cfg(js); const Json *r = d.get("rh");
+            assert(r->n("groove", -1) == 0 && r->n("groove_amt", -1) == 0 && r->n("mutate", -1) == 0 && r->n("build", -1) == 0);
+            assert(r->get("accent")->n("len", -1) == 0 && r->get("accent")->n("pulses", -1) == 0 && r->get("accent")->n("rot", -1) == 0 && r->get("accent")->n("db", -1) == 0);
+            for (int s = 0; s < 4; s++) assert(hv(d, s, "len") == 0 && hv(d, s, "ratchet") == 0 && hv(d, s, "rN") == 2);
+        }
+        /* junk clamps or drops */
+        const Json k = cfg(R"({"groove":{"t":"zz","amt":9},"accent":{"len":999,"pulses":-4,"rot":"x","db":99},"mutate":-3,"build":99,)"
+                           R"("voices":{"low":{"len":999,"ratchet":7,"rN":99},"mid":{"len":"x","ratchet":"y","rN":null},"high":{"len":-5,"ratchet":-1,"rN":0},"rand":{"len":true}}})");
+        assert(k.get("rh")->n("groove", -1) == 0 && k.get("rh")->n("groove_amt", -1) == 1 && k.get("rh")->n("mutate", -1) == 0 && k.get("rh")->n("build", -1) == 4);
+        assert(k.get("rh")->get("accent")->n("len", -1) == 64 && k.get("rh")->get("accent")->n("pulses", -1) == 0 && k.get("rh")->get("accent")->n("rot", -1) == 0 && k.get("rh")->get("accent")->n("db", -1) == 9);
+        assert(hv(k, 0, "len") == 64 && hv(k, 0, "ratchet") == 1 && hv(k, 0, "rN") == 4);
+        assert(hv(k, 1, "len") == 0 && hv(k, 1, "ratchet") == 0 && hv(k, 1, "rN") == 2 && hv(k, 2, "len") == 0 && hv(k, 2, "ratchet") == 0 && hv(k, 2, "rN") == 2 && hv(k, 3, "len") == 0);
+        for (const char *js : { R"({"groove":"swing8","accent":5,"voices":7})", R"({"groove":[1],"accent":[],"voices":{"low":"x"}})" }) { const Json d = cfg(js); assert(d.get("rh")->n("groove", -1) == 0); }
+        /* the patch read, maximal: four hits with every key + the melody's maximal + a form, warm <= 1.0 ms (median of 50 after 5) */
+        std::string st = "[";
+        for (int i = 0; i < 64; i++) st += std::string(i ? "," : "") + "[" + std::to_string(i % 6 - 1) + "," + std::to_string(i % 8) + ",1,1,50," + std::to_string(i % 12) + "]";
+        st += "]";
+        std::string hit = R"({"pulses":9,"rotate":3,"gain":0.7,"pitch":2,"crush":0.2,"drive":0.3,"delayDiv":"8n","delayFb":0.3,"delayWet":0.2,"stretch":0.1,"len":24,"ratchet":0.5,"rN":3})";
+        std::string mx = R"({"groove":{"t":"layback","amt":0.8},"accent":{"len":12,"pulses":5,"rot":1,"db":6},"mutate":0.4,"build":2,"voices":{"low":)" + hit + R"(,"mid":)" + hit + R"(,"high":)" + hit + R"(,"rand":)" + hit + "},"
+                         R"("melody":{"len":64,"steps":)" + st + R"(,"pats":[{"len":64,"steps":)" + st + R"(},{"len":64,"steps":)" + st + R"(}],"chain":[["seq",1],["repeat",0],["invert",0],["retro",0],["rotate",3],["augment",0],["diminish",0],["fragment",8]],"cadence":"auto","breath":2},)"
+                         R"("form":{"on":true,"seed":7,"fill":4,"vary":0.5,"order":"ABA'CFXABA'CFXAB'CX","sections":{"A":{"bars":4,"dev":["seq",2]},"B":{"bars":4,"dev":"auto"},"C":{"bars":2,"pat":2},"F":{"bars":1},"X":{"bars":2}}}})";
+        fs_device *pc = fs_create("piece"); fs_prepare(pc, 48000, 128);
+        const int h = fs_piece_rhythm_add(pc, mx.c_str(), 2); fs_process(pc, 128);
+        std::vector<double> ms;
+        for (int rep = 0; rep < 55; rep++) { auto t0 = std::chrono::steady_clock::now(); fs_piece_rhythm_config(pc, h, mx.c_str());
+            if (rep >= 5) ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()); }
+        fs_destroy(pc);
+        std::sort(ms.begin(), ms.end());
+        std::printf("seq rhythm cfg: every new key reads back, absent is today's, junk clamps; patch read maximal (%zu bytes) median %.3f ms, worst %.3f (limit 1.0)\n", mx.size(), ms[25], ms.back());
+        assert(ms[25] <= 1.0);
+    }
 }
 /* Light mode (seq 1b, .superpowers/sdd/2026-12-01-sequencer-form/light-mode-brief.md), alone with: node core_test.js light.
    The heavy routes of the -O2 table: metal x3 strum / strum / swells with the master FX typical, or all nine */
