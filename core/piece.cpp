@@ -696,7 +696,7 @@ struct HitSlot {
     /* hit fx */
     Ctl crush_fade, bits, drive_fade, pre, post, delay_fade;
     HitEnv genv; double gstart = 0;   /* Test 15: the last hit's envelope, on its stretch (the GrainPlayer) too */
-    FeedbackDelay dl; bool dl_rest = false;   /* light mode: the delay skipped (wet 0) since its last block */
+    FeedbackDelay dl; bool dl_rest = false;   /* light mode: the delay's read skipped (wet 0) last block */
     Shaper shp;
 };
 struct GrainV { bool on = false; double pos, rate, at, a, d, hold, s, w, len; };
@@ -1267,9 +1267,10 @@ struct Piece : Device {
        route): of the 0.22 ms mean a block the four points add, the per-hit FX chain - crush, drive and delay, run every sample even
        at 0 - is 78 % (the points with no pulses), the hits 7 %, ratchet repeats 2 %, the stretch's grains 13 %. From level 1 a hit's crush,
        drive and delay are skipped while each is at 0 over the block - the same sound (x * 1 + y * 0), nothing glides, nothing
-       clicks; a delay that rested comes back with its line empty. Level 2 does no more for points: what is left there is the
-       playing itself, and capping stretch or ratchets would change the sound for ~0.03 ms (hits4 p99.9, levels 0 / 1 / 2:
-       0.92 / 0.65 / 0.58 ms) */
+       clicks; a resting delay's line still takes the input (only its read and mix rest), so it comes back as level 0's would. Level 2 does no more for points: what is left there is the
+       playing itself, and capping stretch or ratchets would change the sound for ~0.03 ms (hits4 p99.9, levels 0 / 1 / 2, quiet
+       PC: 0.88 / 0.70 / 0.61 ms; resting the delay's read beats running it, level 2 0.63 against 0.72). crush's step is worked
+       out once a block while its bits hold, at every level (the same pow, so the same sound) */
     int light = 0;
     static const int LIGHT_MAX = 2;
     static int light_pool(int level, int type) {   /* a role's pool voices beside its own at this level */
@@ -3292,10 +3293,11 @@ struct Piece : Device {
                         }
                     }
                 }
-                /* light mode (level >= 1): crush, drive and delay at 0 over the whole block are skipped - the same sound (x * 1 + y * 0),
+                /* light mode (level >= 1): crush, drive and the delay's read at 0 over the whole block are skipped - the same sound (x * 1 + y * 0),
                    and the FX chain was most of a hit point's cost (P2.T4b: 78 % of what four hit points add) */
                 const bool cr = !light || h.crush_fade.a != 0 || h.crush_fade.b != 0, dv = !light || h.drive_fade.a != 0 || h.drive_fade.b != 0,
                            dw = !light || h.delay_fade.a != 0 || h.delay_fade.b != 0;
+                const bool bfix = h.bits.a == h.bits.b; const float st0 = bfix ? crush_step(h.bits.a) : 0;   /* bits holding: at() is a, one pow a block */
                 float yl[SUB], yr[SUB];
                 for (int i = 0; i < n; i++) {
                     float b = h.blend.at(i, n), sg = h.stretch_gain.at(i, n);
@@ -3303,18 +3305,20 @@ struct Piece : Device {
                     /* crush and drive at the hit's own scale (its recording's peak at this hit's level), so a quiet field
                        recording is crushed and driven as a loud one is, not rounded to silence (Test 15: it vanished) */
                     const float ref = std::max(1e-4f, h.src.peak * h.vol), inv = 1 / ref;
-                    if (cr) { float cf = h.crush_fade.at(i, n), bits = h.bits.at(i, n);
-                        l = l * (1 - cf) + ref * crush(l * inv, bits) * cf; r = r * (1 - cf) + ref * crush(r * inv, bits) * cf; }
+                    if (cr) { const float cf = h.crush_fade.at(i, n), st = bfix ? st0 : crush_step(h.bits.at(i, n));
+                        l = l * (1 - cf) + ref * crush(l * inv, st) * cf; r = r * (1 - cf) + ref * crush(r * inv, st) * cf; }
                     if (dv) { float df = h.drive_fade.at(i, n), pr = h.pre.at(i, n), po = h.post.at(i, n);
                         l = l * (1 - df) + ref * po * h.shp.run(pr * l * inv) * df; r = r * (1 - df) + ref * po * h.shp.run(pr * r * inv) * df; }
                     yl[i] = l; yr[i] = r;
                 }
-                if (!dw) {   /* the delay rests; when it comes back its line starts empty (no echo of what played before it rested) */
+                if (!dw) {   /* the delay rests: its line still takes the input (as at level 0, so it comes back holding what played)
+                                and its time and feedback glide on; only the read and the mix are skipped */
+                    h.dl.time.block(te); h.dl.fb.block(te);
+                    for (int i = 0; i < n; i++) { h.dl.dl[0].push(yl[i]); h.dl.dl[1].push(yr[i]); bl[i] += yl[i]; br[i] += yr[i]; }
                     h.dl_rest = true;
-                    for (int i = 0; i < n; i++) { bl[i] += yl[i]; br[i] += yr[i]; }
                     continue;
                 }
-                if (h.dl_rest) { h.dl_rest = false; for (auto &d : h.dl.dl) std::fill(d.buf.begin(), d.buf.end(), 0.0f); }
+                if (h.dl_rest) { h.dl_rest = false; h.dl.fb.b = 0; }   /* back: the feedback rises from 0 over this block (it rested unfed) */
                 float dl_[SUB], dr_[SUB];
                 std::memcpy(dl_, yl, sizeof(float) * n); std::memcpy(dr_, yr, sizeof(float) * n);
                 h.dl.process(dl_, dr_, n, te);

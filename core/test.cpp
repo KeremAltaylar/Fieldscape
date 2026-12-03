@@ -1648,16 +1648,29 @@ static void test_light() {
         std::printf("light hit points: levels 0 -> 1 -> 2 sound as level 0 %d (most apart %.3g), 0 -> 2 %d (%.3g; peak %.3f); clicks 0->1 %.2f, 1->2 %.2f, 0->2 %.2f (level 0 at 6 s %.2f, 9 s %.2f; limit 4)\n",
                     (int)(hs12 == h0), dif(hs12), (int)(hj == h0), dif(hj), pk, c1, c2, c3, r1, r2);
         assert(pk > 0.05 && hs12 == h0 && hj == h0 && c1 <= 4 && c2 <= 4 && c3 <= 4);
-        /* 6b: a delay that rested comes back - the point's low voice gets delay wet 0.4 at 6 s, at level 1 (from 2 s): heard and no
-           click (its line starts empty, where level 0's holds the hits before 6 s: printed beside) */
+        /* 6a': an effect leaves 0 mid-run at level 1 - the point's low voice gets crush 0.3 and drive 0.4 at 6 s (level 1 from 2 s):
+           the same render as level 0 with the same change */
+        {
+            const std::vector<std::string> one = { hit_pt(1, "") };
+            const std::string cd = hit_pt(1, R"(,"crush":0.3,"drive":0.4)");
+            const auto l1 = hrender(one, 9, { { 2, 1 } }, 6, cd), l0 = hrender(one, 9, {}, 6, cd), none = hrender(one, 9, {});
+            double d = 0; for (size_t n = 0; n < l0.size(); n++) d = std::fmax(d, std::fabs((double)l0[n] - none[n]));
+            std::printf("light hit crush + drive from 0 at level 1: as level 0 %d (the change itself %.4f)\n", (int)(l1 == l0), d);
+            assert(l1 == l0 && d > 0.01);
+        }
+        /* 6b: a delay that rested comes back - the point's low voice gets delay wet 0.4, fb 0.3 at 6 s, at level 1 (from 2 s). Its line
+           took the input while it rested, so it comes back as level 0's: the same render, and no click where the wet starts to rise
+           (the next step, 6.094 s), one delay time (8n, 0.3125 s) later - the first echo of what played before - or two (its feedback) */
         {
             const std::vector<std::string> one = { hit_pt(1, "") };
             const std::string wet = hit_pt(1, R"(,"delayWet":0.4,"delayFb":0.3)");
             const auto a = hrender(one, 10, { { 2, 1 } }), b = hrender(one, 10, { { 2, 1 } }, 6, wet), z = hrender(one, 10, {}, 6, wet);
             double d = 0, dz = 0; for (size_t n = (size_t)(6 * SR) * 2; n < b.size(); n++) { d = std::fmax(d, std::fabs((double)b[n] - a[n])); dz = std::fmax(dz, std::fabs((double)b[n] - z[n])); }
-            const double cb = click_at(b, 6, SR), cz = click_at(z, 6, SR);
-            std::printf("light hit delay back at level 1: change after 6 s %.4f (heard), against level 0 %.4f; click %.2f (level 0 %.2f; limit 4)\n", d, dz, cb, cz);
-            assert(d > 0.01 && cb <= 4);
+            const double tr = std::ceil(6 / 0.15625) * 0.15625, dt = 0.3125, T[4] = { 6, tr, tr + dt, tr + 2 * dt };
+            double cb[4], cz[4]; for (int k = 0; k < 4; k++) { cb[k] = click_at(b, T[k], SR); cz[k] = click_at(z, T[k], SR); }
+            std::printf("light hit delay back at level 1: change after 6 s %.4f (heard), against level 0 %.3g (same %d); click at 6 s %.2f, resume %.2f, + 1 delay %.2f, + 2 %.2f (level 0 %.2f %.2f %.2f %.2f; limit 4)\n",
+                        d, dz, (int)(b == z), cb[0], cb[1], cb[2], cb[3], cz[0], cz[1], cz[2], cz[3]);
+            assert(d > 0.01 && b == z && cb[0] <= 4 && cb[1] <= 4 && cb[2] <= 4 && cb[3] <= 4);
         }
         /* 6c: cost - hits4 at levels 0 / 1 / 2, interleaved block by block, 20 s, median of 3. Level 1 cuts p99.9 by >= 15 %, level 2
            by >= 5 % more; the 2017 MacBook Air (~x4.5 this PC's Node -O1) is printed against its 2.67 ms block */

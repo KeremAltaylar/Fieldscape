@@ -483,7 +483,8 @@ struct Shaper {
     }
 };
 
-inline float crush(float x, float bits) { float step = std::pow(0.5f, bits - 1); return step * std::floor(x / step + 0.5f); }
+inline float crush_step(float bits) { return std::pow(0.5f, bits - 1); }   /* crush's step at `bits`: once a block while bits holds */
+inline float crush(float x, float step) { return step * std::floor(x / step + 0.5f); }
 
 /* Tone.Noise's pink buffer: 220500 frames, two independent channels (Paul Kellet's filter). */
 const std::vector<float> &pink_noise(int ch);
