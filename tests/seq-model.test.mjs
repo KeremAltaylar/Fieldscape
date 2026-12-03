@@ -46,7 +46,7 @@ test("the tables are the core's: COND_NAMES, OP_NAMES, arg ranges, cadences, the
   /* the read ranges: form_of's clampd and rhythm_of's melody num() */
   const fr = [...hpp.matchAll(/clampd\((?:j|o), "(\w+)", [^,]+, ([-\d.]+), ([-\d.]+)\)/g)].map(m => [m[1], [+m[2], +m[3]]]);
   assert.equal(fr.length, 7);
-  const mr = [...piece.matchAll(/num\((?:\w+->get\("(len|breath)"\)|x->at\(([45])\)), [-\d.]+, ([-\d.]+), ([-\d.]+)\)/g)]
+  const mr = [...piece.matchAll(/(?<![a-z])num\((?:\w+->get\("(len|breath)"\)|x->at\(([45])\)), [-\d.]+, ([-\d.]+), ([-\d.]+)\)/g)]
     .map(m => [m[1] || (m[2] === "4" ? "p" : "c"), [+m[3], +m[4]]]);
   assert.equal(mr.length, 4);
   assert.deepEqual(Object.fromEntries(fr.concat(mr)), M.RANGES);
@@ -209,4 +209,65 @@ test("generatePhrase: golden, deterministic, the phrase rules over 100 seeds", (
   }
   assert.equal(notes(M.generatePhrase(5, { slices: 8, len: 1 }).A)[0][0], 0);
   assert.equal(M.generatePhrase(5, { slices: 8, len: 64 }).A.steps.length, 64);
+});
+
+/* ---- Part 2: rhythm ---- */
+test("rhythm: groove names and ranges are rhythm_of's", () => {
+  assert.deepEqual(M.GROOVES, /GR\[5\] = \{ ([^}]+) \}/.exec(piece)[1].split(",").map(s => s.trim().slice(1, -1)));
+  const body = piece.slice(piece.indexOf("static void rhythm_of("), piece.indexOf("const Json *ss = j ? j->get(\"sentenceSet\")"));
+  const got = {};
+  for (const m of body.matchAll(/get\("(\w+)"\)(?: : nullptr)?, ([-\d.]+), ([-\d.]+), ([-\d.]+)\)/g)) {
+    const prev = got[m[1]]; const r = [+m[3], +m[4]];
+    if (prev) assert.deepEqual(prev, r, m[1]); got[m[1]] = r;
+  }
+  assert.deepEqual(got, M.RH);   /* len, ratchet, rN, amt, pulses, rot, db, mutate, build */
+  assert.deepEqual(M.rhythmDefaults().voices.low, { len: 0, ratchet: 0, rN: 2 });
+  assert.ok(/fnum\(v->get\("len"\), 0,/.test(piece) && /fnum\(v->get\("rN"\), 2,/.test(piece));   /* the defaults */
+  assert.ok(Object.isFrozen(M.GROOVES) && Object.isFrozen(M.RH));
+});
+
+test("rhythm: clean adds nothing to a default or old rhythm (A-2)", () => {
+  const r = oldRhythm(), before = JSON.stringify(r);
+  for (const kind of ["hits", "melody", "grains", undefined]) assert.equal(JSON.stringify(M.clean(r, kind)), before);
+  assert.equal(JSON.stringify(M.clean(page.defaultRhythm(), "hits")), JSON.stringify(page.defaultRhythm()));
+  const d = oldRhythm(), D = M.rhythmDefaults();
+  for (const n of M.HIT_SLOTS) Object.assign(d.voices[n], D.voices[n]);
+  Object.assign(d, { groove: { t: "straight", amt: 0 }, accent: { len: 0, pulses: 5, rot: 0, db: 0 }, mutate: 0, build: 0 });
+  d.accent = { len: 0, pulses: 0, rot: 0, db: 0 }; d.form = { seed: 4 };
+  assert.equal(JSON.stringify(M.clean(d, "hits")), before);   /* written-out defaults go, and the form with them */
+});
+
+test("rhythm: non-default keys are kept, junk clamps or drops", () => {
+  const r = oldRhythm(); r.voices.low.len = 7; M.ensureForm(r);
+  const c = M.clean(r, "hits");
+  assert.equal(c.voices.low.len, 7); assert.equal(c.form.seed, r.form.seed);   /* new key keeps the form */
+  assert.equal(M.clean(r, "grains").form, undefined);
+  assert.equal(Object.keys(c.voices.low).at(-1), "len");
+  const j = oldRhythm();
+  Object.assign(j.voices.mid, { len: 99.9, ratchet: 4, rN: 9.5 }); Object.assign(j.voices.high, { len: "x", ratchet: "y", rN: 1 });
+  Object.assign(j, { groove: { t: "layback", amt: 3 }, accent: { len: 70, pulses: "z", rot: 99, db: 12 }, mutate: -1, build: 2.5 });
+  const k = M.clean(j, "hits");
+  assert.deepEqual([k.voices.mid.len, k.voices.mid.ratchet, k.voices.mid.rN], [64, 1, 4]);
+  assert.deepEqual(k.voices.high, oldRhythm().voices.high);
+  assert.deepEqual(k.groove, { t: "layback", amt: 1 });
+  assert.deepEqual(k.accent, { len: 64, pulses: 0, rot: 63, db: 9 });
+  assert.equal(k.mutate, undefined); assert.equal(k.build, 3);
+  assert.deepEqual(M.clean({ groove: { t: "nope", amt: 0.5 } }).groove, { t: "straight", amt: 0.5 });
+  assert.equal(M.clean({ groove: "swing8" }).groove, undefined);
+  assert.deepEqual(M.clean(k, "hits"), k);   /* idempotent */
+});
+
+test("generateForm(seed, rhythm): deterministic, seeded, the spec's densities", () => {
+  const g = M.generateForm(7, "rhythm");
+  assert.deepEqual(M.generateForm(7, "rhythm"), g);
+  assert.ok(new Set(Array.from({ length: 40 }, (_, i) => M.generateForm(i + 1, "rhythm").form.order)).size > 1);
+  assert.ok(new Set(Array.from({ length: 40 }, (_, i) => M.generateForm(i + 1, "rhythm").form.seed)).size > 30);
+  for (let s = 1; s <= 40; s++) {
+    const { form, build } = M.generateForm(s, "rhythm");
+    assert.equal(build, 1); assert.equal(form.fill, 8); assert.equal(form.on, true);
+    assert.deepEqual(M.parseOrder(form.order).slice(-2), ["F", "X"]);
+    const c = M.formOf(form);
+    assert.deepEqual([c.sec[0].density, c.sec[1].density, c.sec[4].density], [1, 1.3, 0.15]);
+    assert.deepEqual(M.formOf(M.clean({ form }, "hits").form).order, c.order);
+  }
 });

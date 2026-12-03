@@ -19,6 +19,10 @@
   });
   var CADENCES = ["off", "root", "fifth", "auto"];
   var NCOND = CONDS.length;
+  /* rhythm_of's seq-2 keys: the groove names (index = the core's) and fnum's ranges [lo, hi]; the test parses both */
+  var GROOVES = ["straight", "swing16", "swing8", "shuffle", "layback"];
+  var RH = { len: [0, 64], ratchet: [0, 1], rN: [2, 4], amt: [0, 1], pulses: [0, 64], rot: [0, 63], db: [0, 9], mutate: [0, 1], build: [0, 4] };
+  var HIT_SLOTS = ["low", "mid", "high", "rand"];
   /* the core's read ranges [lo, hi]: form_of's clampd (form.hpp) and rhythm_of's melody num() (piece.cpp); the test parses both */
   var RANGES = { fill: [0, 8], vary: [0, 1], bars: [1, 16], density: [0, 2], pat: [-1, 2], scene: [0, 3], glide: [0, 16],
     len: [1, 64], breath: [0, 4], p: [0, 100], c: [0, 255] };
@@ -167,6 +171,38 @@
     return out;
   }
   var MEL_NEW = ["len", "pats", "chain", "cadence", "breath", "seed", "kept"];
+  /* fnum: a number, else def; clamped. ints truncate (the core's uint8 cast), build rounds (lround) */
+  function rh(k, v, def, round) { var x = num(v) ? clamp(v, RH[k][0], RH[k][1]) : def; return round ? Math.round(x) : x; }
+  function rhInt(k, v, def) { return Math.trunc(rh(k, v, def)); }
+  /* the defaults the new rhythm keys leave: nothing stored (voices.*.len 0 = steps) */
+  function rhythmDefaults() {
+    var v = {};
+    HIT_SLOTS.forEach(function (n) { v[n] = { len: 0, ratchet: 0, rN: 2 }; });
+    return { voices: v, groove: { t: "straight", amt: 0 }, accent: { len: 0, pulses: 0, rot: 0, db: 0 }, mutate: 0, build: 0 };
+  }
+  /* rhythm's new keys, each dropped at its default; returns [vals for inOrder, anything new left] */
+  function cleanRhythm(r) {
+    var vals = {}, nw = false;
+    if (obj(r.voices)) {
+      var vs = {};
+      HIT_SLOTS.forEach(function (n) {
+        var v = r.voices[n];
+        if (!obj(v)) { return; }
+        var len = rhInt("len", v.len, 0), rat = rh("ratchet", v.ratchet, 0), rn = rhInt("rN", v.rN, 2);
+        vs[n] = inOrder(v, { len: len || undefined, ratchet: rat || undefined, rN: rn !== 2 ? rn : undefined });
+        if (len || rat || rn !== 2) { nw = true; }
+      });
+      vals.voices = inOrder(r.voices, vs);
+    }
+    var g = r.groove, gt = obj(g) ? GROOVES.indexOf(g.t) : -1, ga = obj(g) ? rh("amt", g.amt, 0) : 0;
+    vals.groove = gt > 0 || ga ? { t: gt >= 0 ? GROOVES[gt] : "straight", amt: ga } : undefined;
+    var a = obj(r.accent) ? { len: rhInt("len", r.accent.len, 0), pulses: rhInt("pulses", r.accent.pulses, 0), rot: rhInt("rot", r.accent.rot, 0), db: rh("db", r.accent.db, 0) } : null;
+    vals.accent = a && (a.len || a.pulses || a.rot || a.db) ? a : undefined;
+    vals.mutate = rh("mutate", r.mutate, 0) || undefined;
+    vals.build = rh("build", r.build, 0, true) || undefined;
+    ["groove", "accent", "mutate", "build"].forEach(function (k) { if (vals[k] !== undefined) { nw = true; } });
+    return [vals, nw];
+  }
   function sameDev(a, b) { return a.devAuto === b.devAuto && (a.devAuto || (a.devOp === b.devOp && a.devArg === b.devArg)); }
   /* rhythm.form minus everything at its default; null when nothing but the seed is left */
   function cleanForm(j) {
@@ -200,6 +236,9 @@
       vals.melody = m[0];
       if (kind === "melody") { nw = m[1]; }
     }
+    var h = cleanRhythm(r);
+    Object.keys(h[0]).forEach(function (k) { vals[k] = h[0][k]; });
+    if (kind === "hits") { nw = nw || h[1]; }
     var f = cleanForm(r.form);
     vals.form = f && (f.nw || nw) ? f.form : undefined;
     return inOrder(r, vals);
@@ -266,9 +305,18 @@
       chain: [["repeat", 0], ["seq", 1], ["repeat", 0], ["invert", 0]], cadence: "auto" };
   }
 
+  /* a Rhythm form, seeded: one of the "+ fill + break" presets, the table's densities (A 1, B 1.3, X 0.15), a fill every 8 bars and a
+     1-bar build. Returns { form, build }: the page stores form under rhythm.form and build on the rhythm. */
+  function generateForm(seed, kind) {
+    var r = rng(seed), tw = PRESETS.slice(PRESETS.length / 2), p = tw[Math.floor(r() * tw.length)];
+    var form = { on: true, seed: 1 + Math.floor(r() * 2147483647), order: fmtOrder(parseOrder(p.order)), fill: 8,
+      sections: { A: { density: 1 }, B: { density: 1.3 }, X: { density: 0.15 } } };
+    return kind === "rhythm" ? { form: form, build: 1 } : { form: form };
+  }
+
   function freeze(o) { Object.freeze(o); Object.keys(o).forEach(function (k) { if (o[k] && typeof o[k] === "object" && !Object.isFrozen(o[k])) { freeze(o[k]); } }); return o; }
-  [SECTIONS, CONDS, OPS, CADENCES, PRESETS, RANGES, LIMITS].forEach(freeze);
-  var api = { SECTIONS: SECTIONS, CONDS: CONDS, OPS: OPS, CADENCES: CADENCES, PRESETS: PRESETS, PAT_PREV: PAT_PREV, SCENE_PREV: SCENE_PREV, RANGES: RANGES, LIMITS: LIMITS,
+  [SECTIONS, CONDS, OPS, CADENCES, PRESETS, RANGES, LIMITS, GROOVES, RH, HIT_SLOTS].forEach(freeze);
+  var api = { SECTIONS: SECTIONS, CONDS: CONDS, OPS: OPS, CADENCES: CADENCES, PRESETS: PRESETS, PAT_PREV: PAT_PREV, SCENE_PREV: SCENE_PREV, RANGES: RANGES, LIMITS: LIMITS, GROOVES: GROOVES, RH: RH, HIT_SLOTS: HIT_SLOTS, rhythmDefaults: rhythmDefaults, generateForm: generateForm,
     parseOrder: parseOrder, fmtOrder: fmtOrder, formOf: formOf, formAt: formAt, melodyDefaults: melodyDefaults, clean: clean,
     ensureForm: ensureForm, generatePhrase: generatePhrase };
   if (typeof module === "object" && module.exports) { module.exports = api; } else { root.FsSeqModel = api; }
