@@ -1249,6 +1249,12 @@ struct Piece : Device {
         return OFF[level];
     }
     static bool light_warp(int level) { static const bool W[LIGHT_MAX + 1] = { false, false, true }; return W[level]; }   /* the layers' chorus glides out */
+    /* make-up gain (Kerem's default): the median loudness each level loses over eight routes - metal x3 dry / typical / all nine,
+       fm-fm-am dry / light master / typical / all nine, simple x3 dry (scratch loud.mjs, 26 s each: level 1 -1.22 dB, level 2
+       -3.78 dB). Never more than the median: a dry route loses less (level 2: -1.2 dB) and ends up that much louder. Glided over
+       30 ms with the level's own glides */
+    static float light_gain(int level) { static const float G[LIGHT_MAX + 1] = { 1.0f, 1.1508f, 1.5488f }; return G[level]; }   /* 0, +1.22, +3.80 dB */
+    float lg = 1, lg_tgt = 1, lg_step = 0;
     static bool light_slim(int level) { static const bool W[LIGHT_MAX + 1] = { false, true, true }; return W[level]; }   /* Synth::slim (metal: 3 partials) */
     float route_gate = 1;             /* fs_piece_route_gate: muted, or soloed away, or "points only" */
     struct OneShot { SimpleSynth s; NoiseSynth ns; bool noise = false; double free_at = 0; } shots[6];
@@ -2962,6 +2968,7 @@ struct Piece : Device {
         if (in.gate_set) { in.gate_set = false; route_gate = in.gate_v; route_solo.p.linearRampTo(solo >= 0 ? 0 : route_gate, 0.35, now); }
         if (in.light != light) {
             light = in.light; master.light(light_fx(light));
+            lg_tgt = light_gain(light); lg_step = (float)(std::fabs(lg_tgt - lg) / (0.03 * sr));
             if (light_warp(light)) for (Layer *l : { &pad, &sectL, &v3L }) l->warp.fade_out(0.03);
         }
         for (int h = 0; h < FS_MAX_VOICES; h++) {
@@ -3283,6 +3290,10 @@ struct Piece : Device {
         master_bus(n, t0, te);
         synth_level.block(te); route_solo.block(te);
         for (int i = 0; i < n; i++) { float g = synth_level.at(i, n) * route_solo.at(i, n); oL[i] *= g; oR[i] *= g; mg[mb + i] *= g; }
+        if (light) for (int i = 0; i < n; i++) {   /* light mode's make-up, on the route's own sound and its master wet (not the points') */
+            lg = lg < lg_tgt ? std::fmin(lg_tgt, lg + lg_step) : std::fmax(lg_tgt, lg - lg_step);
+            oL[i] *= lg; oR[i] *= lg; mg[mb + i] *= lg;
+        }
         mb += n;
         /* the rhythm points, clean, beside the route (bed.master, not bed.synth; the rhythm effects are gone: decision 1) */
         std::memset(rL, 0, sizeof rL); std::memset(rR, 0, sizeof rR);

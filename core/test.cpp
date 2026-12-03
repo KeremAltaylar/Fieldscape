@@ -1213,13 +1213,14 @@ static void test_light() {
         assert(st != ref && c1 <= 4 && c2 <= 4 && c3 <= 4);
     }
     {   /* 3: the voice cap cuts no note - a voice over the cap rings out: from the switch on, the steepest sample-to-sample bend
-           (second difference) is no steeper than level 0's (a cut triangle steps by its level; its own corners bend ~1e-3) */
+           (second difference) is no steeper than level 0's, scaled by level 2's make-up gain (x1.5488) - a cut triangle steps by
+           its level; its own corners bend ~1e-3 */
         const auto sw = render(SIM, "", 12, { { 6, 2 } });
         auto bend = [&](const std::vector<float> &o) { double m = 0; for (size_t n = (size_t)(6 * SR) * 2; n + 4 < o.size(); n++) m = std::fmax(m, std::fabs((double)o[n + 4] - 2.0 * o[n + 2] + o[n])); return m; };
         size_t d = 0; while (d < sw.size() && sw[d] == sim[d]) d++;
         std::printf("light voice cap (simple x3 strum, level 2 at 6 s): first change at %.3f s; steepest bend after %.5f, level 0 %.5f; click %.2f\n",
                     d / 2.0 / SR, bend(sw), bend(sim), click_at(sw, 6, SR));
-        assert(d >= (size_t)(6 * SR) * 2 && d < sw.size() && bend(sw) <= bend(sim) * 1.1 && click_at(sw, 6, SR) <= 4);
+        assert(d >= (size_t)(6 * SR) * 2 && d < sw.size() && bend(sw) <= bend(sim) * 1.5488 * 1.1 && click_at(sw, 6, SR) <= 4);
         /* review M1: no voice is taken sooner than at level 0 - the notes are dealt as at level 0 and those for a voice over the cap
            are not played, so what plays after the switch is a subset of level 0's notes (same time, same pitch), about 3 in 5 of a
            pool of 5 (before the fix every note played, retaking the capped voices) */
@@ -1270,6 +1271,39 @@ static void test_light() {
                         syn, chords[1], chords[2], chords[3], silent[1], silent[2], silent[3], k2, cap, k0);
             assert(chords[1] > 20 && chords[2] > 20 && chords[3] > 10 && !silent[1] && !silent[2] && !silent[3] && k2 <= cap + 1);
         }
+    }
+    {   /* make-up gain: on the eight routes the gain was measured on (piece.cpp light_gain: metal x3 strum typical / all nine / dry,
+           fm-fm-am arpeggio typical / light master / dry, fm-fm-am strum all nine, simple x3 strum dry), level 1's and 2's loudness
+           (rms, 4 s to 24 s) is within 1.5 dB of level 0's on the median route, and no level's output passes the ceiling */
+        static const char *C1 = R"("comp":{"voice":{"style":"arpeggio","rate":"16n"},"sect":{"style":"strum","rate":"8n","tones":[0,1,2,3,4],"spread":20},"v3":{"style":"swells","rate":"2n","tones":[0,1,2,3,4]}})";
+        static const char *FMV = R"("voice":{"on":true,"synth":"fm"},"sect":{"on":true,"synth":"fm"},"v3":{"on":true,"synth":"am"})";
+        static const char *SMV = R"("voice":{"on":true,"synth":"simple"},"sect":{"on":true,"synth":"simple"},"v3":{"on":true,"synth":"simple"})";
+        static const char *LFX = R"(,"mfx":{"ret":0.5,"echo":{"mix":0.4},"space":{"mix":0.3}})";
+        const char *RV[8] = { MET, MET, MET, FMV, FMV, FMV, FMV, SMV }, *RM[8] = { TYP, FULL, "", TYP, FULL, LFX, "", "" };
+        const bool arp[8] = { false, false, false, true, false, true, true, false };
+        const char *NM[8] = { "metal x3 + typical", "metal x3 + all nine", "metal x3 dry", "fm/fm/am arp + typical", "fm/fm/am strum + all nine",
+                              "fm/fm/am arp + light master", "fm/fm/am arp dry", "simple x3 dry" };
+        double d[2][8]; float pk = 0;
+        for (int k = 0; k < 8; k++) {
+            double db[3];
+            for (int l = 0; l < 3; l++) {
+                char buf[8192]; std::snprintf(buf, sizeof buf, RT, RV[k], (std::string(arp[k] ? C1 : COMP2) + RM[k]).c_str());
+                unsigned seed = 11; fs_device *pc = fs_create("piece"); fs_prepare(pc, SR, B); fs_piece_test_hooks(pc, fixed_draw, &seed, nullptr, nullptr);
+                const int r = fs_piece_add_route(pc, buf); if (l) fs_piece_light(pc, l);
+                double e = 0; long n = 0;
+                for (int b = 0; b < (int)(24 * SR / B); b++) {
+                    fs_piece_walk(pc, r, b / (60 * SR / B), 0); fs_process(pc, B);
+                    if (b * B >= 4 * SR) for (int c = 0; c < 2; c++) for (int q = 0; q < B; q++) { const float v = fs_out(pc, c)[q]; e += (double)v * v; pk = std::fmax(pk, std::fabs(v)); n++; }
+                }
+                fs_destroy(pc); db[l] = 10 * std::log10(e / n);
+            }
+            d[0][k] = db[1] - db[0]; d[1][k] = db[2] - db[0];
+            std::printf("light loudness, %s: level 0 %.2f dBFS, level 1 %+.2f, level 2 %+.2f dB\n", NM[k], db[0], d[0][k], d[1][k]);
+        }
+        std::sort(d[0], d[0] + 8); std::sort(d[1], d[1] + 8);
+        const double m1 = (d[0][3] + d[0][4]) / 2, m2 = (d[1][3] + d[1][4]) / 2;
+        std::printf("light loudness, median against level 0: level 1 %+.2f, level 2 %+.2f dB (limit 1.5); peak %.3f (ceiling 0.8913)\n", m1, m2, pk);
+        assert(std::fabs(m1) <= 1.5 && std::fabs(m2) <= 1.5 && pk < 0.8913f);
     }
     {   /* 4: it only rises (no way back up within a session) */
         const auto a = render(MET, TYP, 8, { { 2, 2 } }), b = render(MET, TYP, 8, { { 2, 2 }, { 4, 0 }, { 5, 1 } });
