@@ -515,6 +515,10 @@ static void rhythm_of(const Json *j, RhythmCfg &r, Rng &rnd) {
     r.m = M;
     form::form_of(j ? j->get("form") : nullptr, r.form);
     r.grid = r.form.present;
+    if (r.grid && !(ss && ss->kind == Json::OBJ)) {   /* seq 2: a grid point's own sentence from its seed (the draws above stay drawn): A-3 */
+        Rng sr; sr.s ^= 0x9E3779B97F4A7C15ULL * (r.form.seed + 1ULL);
+        build_sentence(r, std::max(4, std::min(64, r.steps)), sr);
+    }
 }
 
 static void euclid(int k, int n, bool *out) {
@@ -679,11 +683,12 @@ struct HitEnv {
         return held(gate) * (std::exp(-k * x) - std::exp(-k)) / (1 - std::exp(-k));
     }
 };
-struct PlayV { bool on = false; double pos = 0, rate = 1, start = 0, stop = 1e300, fade = 0.02; HitEnv env; };
+struct PlayV { bool on = false; double pos = 0, rate = 1, start = 0, stop = 1e300, fade = 0.02; HitEnv env; float g = 1; };   /* seq 2: g, its own level over the hit's (1 off the grid) */
 struct GrainSrc { bool on = false; double pos = 0, rate = 1, start = 0, stop = 0, fade_in = 0, fade_out = 0; };
 struct HitSlot {
     Src src;
     PlayV pv[3];
+    struct { int left = 0; double t = 0, d = 0, rate = 1; float g = 1; HitEnv env; } rq;   /* seq 2: a ratchet's repeats still to start (render starts each at its time) */
     float vol = 1, gp_vol = 1;
     /* GrainPlayer (the hit's stretch) */
     bool gp_on = false; double gp_t0 = 0, gp_stop = 0, gp_grain = 0.2, gp_overlap = 0.1, gp_pr = 1, gp_rate = 1, gp_next = 0; long gp_tick = 0;
@@ -714,6 +719,7 @@ struct Rhythm {
     comp::MNote mdev[64];             /* that loop by step (len 0: a rest): the pattern after the prime and the chain */
     float fpos[4] = {};               /* seq 1, grid Melody: order index, bar in section, pass, step - for fs_piece_form */
     long long gocc = -1, ncad = -1;  /* the occurrence (its start bar) whose cadence step ncad (-1 none) was found */
+    uint64_t mut[4] = {}; long long mk[4] = { -1, -1, -1, -1 };   /* seq 2, grid hits: each hit's mutation flips, for the loop starting on tick mk */
     RhythmCfg cfg;
     Ctl gain;
     float host_g = 0;                 /* the level the walk last gave it, before any solo */
@@ -2816,6 +2822,107 @@ struct Piece : Device {
         form::Stream vs{ F.seed, bar, form::L_VARY, (int)(k % 16) * 8 };   /* a step's own draws within its bar */
         fire_melody(R, time, div_seconds(r.div, patch.tempo) * stride * x.len, st, L.i, true, cad, vs);   /* an augmented note holds its steps */
     }
+    /* Player.start: the one playing stops with its 20 ms fade; all take the new rate */
+    static PlayV *play_start(HitSlot &h, double rate, double time) {
+        for (auto &pv : h.pv) if (pv.on) { pv.rate = rate; if (pv.stop > time) pv.stop = time; }
+        PlayV *nv = &h.pv[0];
+        for (auto &pv : h.pv) if (!pv.on) { nv = &pv; break; }
+        *nv = PlayV{ true, 0, rate, time, 1e300, 0.02, {} };
+        return nv;
+    }
+    /* seq 2: hit s's mutation flips for loop l1, replayed from loop l0 (<= 64 loops, on the stack). Each loop flips 1-2 steps
+       (a step in the set leaves it; one more joins while the set holds fewer than cap, else the oldest leaves instead); a
+       second flip that would undo the loop's change is skipped, so every loop differs from the one before. */
+    static uint64_t mut_replay(uint32_t seed, long long kbar, int s, int len, int cap, long long l0, long long l1) {
+        uint64_t M = 0; uint8_t ord[64]; int no = 0;
+        auto flip = [cap](int x, uint64_t &m, uint8_t *o, int &c) {
+            const uint64_t b = 1ULL << x;
+            if (m & b) { m &= ~b; int i = 0; while (o[i] != x) i++; std::memmove(o + i, o + i + 1, (size_t)(--c - i)); }
+            else if (c < cap) { m |= b; o[c++] = (uint8_t)x; }
+            else { m &= ~(1ULL << o[0]); std::memmove(o, o + 1, (size_t)--c); }
+        };
+        for (long long l = l0; l <= l1; l++) {
+            const int j = 1000 * s + 4 * (int)(l - l0); const uint64_t M0 = M;
+            flip((int)(form::draw(seed, kbar, form::L_MUT, j + 1) * len) % len, M, ord, no);
+            if (form::draw(seed, kbar, form::L_MUT, j) < 0.5) {
+                uint64_t m2 = M; uint8_t o2[64]; int c2 = no; std::memcpy(o2, ord, (size_t)no);
+                flip((int)(form::draw(seed, kbar, form::L_MUT, j + 2) * len) % len, m2, o2, c2);
+                if (m2 != M0) { M = m2; no = c2; std::memcpy(ord, o2, (size_t)c2); }
+            }
+        }
+        return M;
+    }
+    /* seq 2, hits with a form: the step from the transport (as melody_grid), each hit on its own cycle; density from the
+       section, its build and fills; the sentence by the bar; primes rotate; mutation, ratchets, groove and accents; every
+       draw seeded (form::draw / Stream), never rnd */
+    void hits_grid(Rhythm &R, double time, int stride) {
+        const RhythmCfg &r = R.cfg; const form::Cfg &F = r.form;
+        const long long k = ticks - 1, bar = k / 16;
+        const form::Pos p = form::at(F, bar);
+        const long long rel = k - 16 * p.start_bar;
+        if (rel % stride) return;
+        const long long n = rel / stride;
+        const int steps = std::max(1, std::min(64, r.steps)), kb = (int)(k % 16);
+        const double six = 15.0 / patch.tempo, step = six * stride;
+        double dens = F.sec[p.sec].density, rbuild = 0;
+        if (r.build && F.on && p.to_change <= r.build) {   /* the last `build` bars before another letter: x1 -> x1.5, ratchets +0 -> +0.5 */
+            bool other = false; for (int i = 0; i < F.n; i++) other = other || F.order[i] != p.sec;
+            if (other) { const double u = 1 - (p.to_change - kb / 16.0) / r.build; dens *= 1 + 0.5 * u; rbuild = 0.5 * u; }
+        }
+        double off = 0, gdb = 0; const double a = r.groove_amt;   /* groove: delays only */
+        switch (r.groove) {
+        case 1: if (kb % 2) off = a * six / 3; break;                                     /* swing16: odd 16ths */
+        case 2: case 3: if (kb % 4 == 2) { off = a * 2 * six / 3; if (r.groove == 3) gdb = -2 * a; } break;   /* swing8 (shuffle: -2 dB) */
+        case 4: if (kb == 4 || kb == 12) off = a * 0.020; break;                           /* layback: beats 2 and 4 */
+        default: break;
+        }
+        const double t = time + off;
+        const int si = r.has_sentence ? (int)((bar / std::max(1, r.sentence_bars)) % 4) : 0;
+        for (int s = 0; s < 4; s++) {
+            const HitCfg &c = r.v[s]; HitSlot &h = R.hit[s];
+            if (!h.src.data) continue;
+            const int len = c.len ? c.len : steps, at = (int)(n % len); const long long loop = n / len;
+            const Combo cb = si ? r.sentence[s][si] : Combo{ c.pulses, c.rotate };   /* sentence 0: the hit as written (as the old path's first bars) */
+            const bool mh = s == 1 || s == 2;
+            const int pulses = (int)std::max(0L, std::min((long)len, std::lround(cb.pulses * dens * (mh && p.fill ? 2 : 1))));
+            if (pulses <= 0) continue;
+            int rot = cb.rotate % len;
+            if (p.prime) rot += (int)std::lround(F.vary * len / 4.0) * (form::draw(F.seed, p.sec, form::L_PRIME, 16 + s) < 0.5 ? -1 : 1);
+            bool on = euclid_at(pulses, len, rot, at);
+            const int cap = std::min(len, (int)std::lround(r.mutate * len / 4.0) + (p.prime ? (int)std::lround(2 * F.vary) : 0));
+            if (cap > 0) {
+                const long long l0 = loop - loop % (F.on ? 64 : 16), key = 16 * p.start_bar + loop * len * stride;
+                if (R.mk[s] != key) { R.mk[s] = key; R.mut[s] = mut_replay(F.seed, p.start_bar + l0 * len * stride / 16, s, len, cap, l0, loop); }
+                on = on != (((R.mut[s] >> at) & 1) != 0);
+            }
+            if (!on) continue;
+            form::Stream hd{ F.seed, bar, form::L_HUMAN, kb * 16 + s * 4 };
+            double rate = std::pow(2, c.pitch / 12) * (1 + (hd() - 0.5) * 0.012);
+            if (r.follow > 0 && R.trk[s].f0 > 0) rate = follow_chord(rate, R.trk[s].f0, r.follow);
+            const double base = 20 * std::log10(std::max(0.02, c.gain));
+            double vol = base + (hd() - 0.5) * 1.5 + r.idiom * metric_weight(kb, 16) * 4 + gdb;
+            if (r.accent.len && r.accent.pulses && euclid_at(std::min((int)r.accent.pulses, (int)r.accent.len), r.accent.len, r.accent.rot, (int)(n % r.accent.len))) vol += r.accent.db;
+            const double rc = c.ratchet + rbuild + (mh && p.fill && kb >= 12 ? 0.5 : 0);   /* a fill's last beat: mid and high */
+            int rn = 1;
+            if (rc > 0 && form::draw(F.seed, bar, form::L_RATCHET, kb * 4 + s) < rc) rn = std::max(1, std::min((int)c.rN, (int)std::floor((step - off) / 0.025 + 1e-9)));
+            const double dt = (step - off) / rn;   /* the repeats share what the groove left of the step, >= 25 ms apart */
+            if (on_note) for (int i = 0; i < rn; i++) on_note(note_ctx, 10 + s, rate, vol - 2 * i, t + i * dt, 0);
+            h.vol = (float)db_to_gain(base);   /* the hit's level stays put: each voice carries its own (no jump in a fading one) */
+            PlayV *nv = play_start(h, rate, t); nv->g = (float)db_to_gain(vol - base);
+            if (r.env_on) { nv->env = HitEnv{ true, r.env[0], r.env[1], r.env[2], r.env[3], step }; h.genv = nv->env; h.gstart = t; }
+            else h.genv = HitEnv{};
+            h.rq.left = rn - 1; h.rq.t = t + dt; h.rq.d = dt; h.rq.rate = rate; h.rq.g = (float)db_to_gain(vol - base - 2); h.rq.env = nv->env;
+            if (c.stretch > 0) {   /* the stretch as the old path's, from the first onset */
+                const double sa = std::max(0.0, std::min(1.0, c.stretch)), pr = stretch_rate(sa), gs = 0.06 + sa * 0.24, period = gs / pr;
+                h.gp_vol = (float)db_to_gain(vol); h.gp_rate = std::pow(2, c.pitch / 12);
+                h.gp_pr = pr; h.gp_grain = gs; h.gp_overlap = period * (0.35 + sa * 0.4);
+                const double stopAt = t + 1.5;
+                h.stretch_gain.p.cancelScheduledValues(t); h.stretch_gain.p.setValueAtTime(1, t);
+                h.stretch_gain.p.setValueAtTime(1, stopAt - 0.025); h.stretch_gain.p.linearRampToValueAtTime(0, stopAt);
+                h.gp_on = true; h.gp_t0 = t; h.gp_stop = stopAt; h.gp_tick = 0; h.gp_next = t;
+            }
+        }
+    }
     static double stretch_rate(double a) { a = a < 0 ? 0 : (a > 1 ? 1 : a); return 1 - a * 0.85; }
     void rhythm_step(double time) {
         for (auto &R : rh) {
@@ -2827,6 +2934,7 @@ struct Piece : Device {
             int stride = stride_of(r.div, 1);
             R.tick++;
             if (R.melody && r.grid) { melody_grid(R, time, stride); continue; }
+            if (!R.grains && r.grid) { hits_grid(R, time, stride); continue; }
             if (!R.grains && (R.tick - 1) % 16 == 0) {           /* advanceSentence */
                 R.bars++;
                 if (R.bars >= std::max(1, r.sentence_bars) && r.has_sentence) {
@@ -2861,11 +2969,7 @@ struct Piece : Device {
                 double vol = 20 * std::log10(std::max(0.02, cfg.gain)) + (rnd() - 0.5) * 1.5 + accent;
                 h.vol = (float)db_to_gain(vol);
                 if (on_note) on_note(note_ctx, 10 + s, rate, vol, time, 0);
-                /* Player.start: the one playing stops with its 20 ms fade; all take the new rate */
-                for (auto &pv : h.pv) if (pv.on) { pv.rate = rate; if (pv.stop > time) pv.stop = time; }
-                PlayV *nv = &h.pv[0];
-                for (auto &pv : h.pv) if (!pv.on) { nv = &pv; break; }
-                *nv = PlayV{ true, 0, rate, time, 1e300, 0.02, {} };
+                PlayV *nv = play_start(h, rate, time);
                 if (r.env_on) {   /* Test 15: the gate is one step of the pattern */
                     nv->env = HitEnv{ true, r.env[0], r.env[1], r.env[2], r.env[3], div_seconds(r.div, patch.tempo) * stride };
                     h.genv = nv->env; h.gstart = time;
@@ -2994,16 +3098,16 @@ struct Piece : Device {
         for (int h = 0; h < FS_MAX_VOICES; h++) {
             auto &op = in.r[h]; Rhythm &R = rh[h];
             if (op.op == 1) {
-                R.used = true; R.dying = false; R.cfg = op.cfg; R.grains = op.grains; R.melody = op.melody; R.mstep = 0; R.g0 = R.gocc = -1; for (auto &k : R.trk) k = Trk{};
+                R.used = true; R.dying = false; R.cfg = op.cfg; R.grains = op.grains; R.melody = op.melody; R.mstep = 0; R.g0 = R.gocc = -1; for (auto &x : R.mk) x = -1; for (auto &k : R.trk) k = Trk{};
                 R.lvl = 0; R.gmi = R.gmn = 0; R.cr = ChordRes(); R.opos = 0; R.mix_s = -1;
                 R.eq.init(sr); for (int k = 0; k < 5; k++) R.eq.set(k, R.cfg.eq[k][0], R.cfg.eq[k][1], R.cfg.eq[k][2]);
                 R.tick = 0; R.step = 0; R.live = false; R.bars = 0; R.sentence_idx = 0; R.fx_ready = false;
                 R.gain.init(0);
                 for (auto &g : R.gv) g.on = false;
                 init_hits(R, false);
-                for (auto &hs : R.hit) { for (auto &pv : hs.pv) pv.on = false; hs.gp_on = false; for (auto &g : hs.gs) g.on = false; }
+                for (auto &hs : R.hit) { for (auto &pv : hs.pv) pv.on = false; hs.rq.left = 0; hs.gp_on = false; for (auto &g : hs.gs) g.on = false; }
             } else if (op.op == 3 && R.used && !R.dying) {
-                R.cfg = op.cfg; R.fx_ready = false; R.g0 = R.gocc = -1;
+                R.cfg = op.cfg; R.fx_ready = false; R.g0 = R.gocc = -1; for (auto &x : R.mk) x = -1;
                 for (int k = 0; k < 5; k++) R.eq.set(k, R.cfg.eq[k][0], R.cfg.eq[k][1], R.cfg.eq[k][2]);
                 R.gain.p.linearRampTo(rhythm_level(R, h), 0.35, now);
             } else if (op.op == 2 && R.used && !R.dying) {
@@ -3138,6 +3242,10 @@ struct Piece : Device {
                 h.stretch_gain.block(te); h.blend.block(te); h.crush_fade.block(te); h.bits.block(te);
                 h.drive_fade.block(te); h.pre.block(te); h.post.block(te); h.delay_fade.block(te);
                 float xl[SUB] = {}, xr[SUB] = {}, sl[SUB] = {}, sr_[SUB] = {};
+                while (h.rq.left > 0 && h.rq.t < t0 + n / sr) {   /* seq 2: a ratchet's repeat, started as a hit is (the one playing fades 20 ms) */
+                    PlayV *v = play_start(h, h.rq.rate, h.rq.t); v->g = h.rq.g; v->env = h.rq.env;
+                    h.rq.g *= 0.7943282f; h.rq.t += h.rq.d; h.rq.left--;
+                }
                 for (auto &pv : h.pv) {
                     if (!pv.on) continue;
                     for (int i = 0; i < n; i++) {
@@ -3149,7 +3257,7 @@ struct Piece : Device {
                         if (pv.pos >= h.src.frames) { pv.on = false; break; }
                         float l, r; src_read(h.src, pv.pos, l, r);
                         pv.pos += pv.rate;
-                        xl[i] += l * (float)g * h.vol; xr[i] += r * (float)g * h.vol;
+                        xl[i] += l * (float)(g * pv.g) * h.vol; xr[i] += r * (float)(g * pv.g) * h.vol;
                     }
                 }
                 if (h.gp_on) {         /* GrainPlayer: a grain every grainSize / playbackRate, reading grainSize further on */

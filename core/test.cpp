@@ -557,12 +557,18 @@ static double click_at(const std::vector<float> &st, double at_s, double sr) {
 /* Melody's notes (role 30) with their times and steps: on_note passes the step as `dur` */
 struct MLog { std::vector<double> t, f, len; std::vector<int> at; };   /* len: a grid note's length (s), passed as vel */
 static void mlog_note(void *p, int role, double f, double at, double t, double len) { if (role != 30) return; MLog *l = (MLog *)p; l->t.push_back(t); l->f.push_back(f); l->at.push_back((int)at); l->len.push_back(len); }
-static std::vector<float> point_render(const char *rhythm_json, int kind, double secs, unsigned draw_seed, double add_at_s = 0, NoteLog *log = nullptr, MLog *mlog = nullptr) {
+/* seq 2: a hit point's notes (roles 10-13): slot, time, rate, level (dB) - every onset, a ratchet's repeats too */
+struct HLog { std::vector<double> t, f, v; std::vector<int> s; };
+static void hlog_note(void *p, int role, double f, double v, double t, double) { if (role < 10 || role > 13) return; HLog *l = (HLog *)p; l->s.push_back(role - 10); l->t.push_back(t); l->f.push_back(f); l->v.push_back(v); }
+static std::vector<float> point_render(const char *rhythm_json, int kind, double secs, unsigned draw_seed, double add_at_s = 0, NoteLog *log = nullptr, MLog *mlog = nullptr,
+                                       HLog *hlog = nullptr, int tempo = 90, const std::vector<short> *hsrc = nullptr) {   /* hsrc: every hit's source instead of the four tones */
     const double SR = 48000; const int B = 128; const double PI2 = 2 * 3.141592653589793;
     fs_device *pc = fs_create("piece"); fs_prepare(pc, (float)SR, B);
     unsigned seed = draw_seed;
-    if (mlog) fs_piece_test_hooks(pc, fixed_draw, &seed, mlog_note, mlog); else fs_piece_test_hooks(pc, fixed_draw, &seed, log ? log_note : nullptr, log);
-    const int r = fs_piece_add_route(pc, "{\"version\":17,\"key\":50,\"tempo\":90,\"prog\":[{\"r\":0,\"q\":\"m7\"}],\"voice\":{\"on\":false},\"sect\":{\"on\":false},\"v3\":{\"on\":false},\"bed\":{\"on\":false},\"zones\":{\"on\":false},\"rfx\":{\"drive\":0,\"delayWet\":0,\"revWet\":0,\"cutoff\":20000}}");
+    if (hlog) fs_piece_test_hooks(pc, fixed_draw, &seed, hlog_note, hlog);
+    else if (mlog) fs_piece_test_hooks(pc, fixed_draw, &seed, mlog_note, mlog); else fs_piece_test_hooks(pc, fixed_draw, &seed, log ? log_note : nullptr, log);
+    const std::string route = "{\"version\":17,\"key\":50,\"tempo\":" + std::to_string(tempo) + ",\"prog\":[{\"r\":0,\"q\":\"m7\"}],\"voice\":{\"on\":false},\"sect\":{\"on\":false},\"v3\":{\"on\":false},\"bed\":{\"on\":false},\"zones\":{\"on\":false},\"rfx\":{\"drive\":0,\"delayWet\":0,\"revWet\":0,\"cutoff\":20000}}";
+    const int r = fs_piece_add_route(pc, route.c_str());
     const int blocks = (int)(secs * SR / B), add_b = (int)(add_at_s * SR / B); int h = -1;
     std::vector<float> o; o.reserve((size_t)blocks * B * 2);
     for (int b = 0; b < blocks; b++) {
@@ -570,7 +576,9 @@ static std::vector<float> point_render(const char *rhythm_json, int kind, double
             h = fs_piece_rhythm_add(pc, rhythm_json, kind);
             if (kind == 0) {   /* four 0.3 s decaying tones, low / mid / high / rand */
                 const double hz[4] = { 220, 330, 440, 660 }; const int n = (int)(0.3 * SR);
-                for (int s = 0; s < 4; s++) { short *q = fs_alloc_i16(n); for (int i = 0; i < n; i++) q[i] = (short)(16000 * std::exp(-9.0 * i / n) * std::sin(PI2 * hz[s] * i / SR)); fs_piece_rhythm_source(pc, h, s, 1, n, q); }
+                for (int s = 0; s < 4; s++) {
+                    if (hsrc) { short *q = fs_alloc_i16((int)hsrc->size()); std::memcpy(q, hsrc->data(), hsrc->size() * sizeof(short)); fs_piece_rhythm_source(pc, h, s, 1, (int)hsrc->size(), q); continue; }
+                    short *q = fs_alloc_i16(n); for (int i = 0; i < n; i++) q[i] = (short)(16000 * std::exp(-9.0 * i / n) * std::sin(PI2 * hz[s] * i / SR)); fs_piece_rhythm_source(pc, h, s, 1, n, q); }
             } else {           /* 4 s of the 8c test's low-passed noise, then a 220 Hz sine half */
                 const int n = (int)(4 * SR); short *q = fs_alloc_i16(n); uint32_t sd = 5; double lp = 0;
                 for (int i = 0; i < n; i++) { sd = sd * 1664525u + 1013904223u; const double w = (((int)(sd >> 8) - 8388608) / 8388608.0); lp += 0.4 * (w - lp);
@@ -587,6 +595,174 @@ static std::vector<float> point_render(const char *rhythm_json, int kind, double
 /* recorded on 39bcc43 (v8.0), before the sequencer work */
 static const uint64_t SEQ_KEPT_H0 = 11240737356044459172ULL, SEQ_KEPT_H1 = 5263799901606294509ULL, SEQ_KEPT_G0 = 3407626776981013783ULL,
                               SEQ_KEPT_G1 = 17591732884566562768ULL, SEQ_KEPT_M0 = 10129148543234961240ULL, SEQ_KEPT_M1 = 13572968598944564339ULL;
+/* seq 2 (Part 2 Task 2): Rhythm's hits play the form - cycles, density, fills, builds, ratchets, groove, accents, mutation.
+   Alone with: node core_test.js seqr (test 11, seq kept, runs in test_seq). A failed check prints (3 a test); the run asserts at the end. */
+static int rf_n[12];
+#define RCHK(t, c) do { if (!(c)) { if (rf_n[t]++ < 3) std::printf("  FAIL seq rhythm %d (line %d): %s\n", t, __LINE__, #c); } } while (0)
+static void test_seq_rhythm() {
+    const double SR = 48000, SIX = 15.0 / 90, BAR = 16 * SIX, PI2 = 2 * 3.141592653589793;
+    struct On { long long k; int s; double t, f, v; };   /* an onset: its step's tick, slot, time, rate, level (dB) */
+    auto run = [&](const std::string &js, double bars, double add = 0, unsigned ds = 11, int tempo = 90, const std::vector<short> *src = nullptr, std::vector<float> *audio = nullptr) {
+        const double six = 15.0 / tempo; HLog l;
+        std::vector<float> o = point_render(js.c_str(), 0, bars * 16 * six + 0.05, ds, add, nullptr, nullptr, &l, tempo, src);
+        if (audio) *audio = std::move(o);
+        std::vector<On> v;
+        for (size_t i = 0; i < l.t.size(); i++) v.push_back(On{ (long long)std::floor(l.t[i] / six + 1e-6), l.s[i], l.t[i], l.f[i], l.v[i] });
+        return v; };
+    auto same = [](const std::vector<On> &a, const std::vector<On> &b) {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); i++) if (a[i].k != b[i].k || a[i].s != b[i].s || a[i].t != b[i].t || a[i].f != b[i].f || a[i].v != b[i].v) return false;
+        return true; };
+    auto keep = [](const std::vector<On> &a, std::function<bool(const On &)> f) { std::vector<On> o; for (auto &x : a) if (f(x)) o.push_back(x); return o; };
+    /* a hit point: 16 steps, no idiom accent, the sentence held (64 bars), the given voices, extra keys and form */
+    auto pt = [](const std::string &voices, const std::string &extra, const std::string &form) {
+        return R"({"steps":16,"idiom":0,"sentenceBars":64,"voices":{)" + voices + "}," + (extra.empty() ? "" : extra + ",") + R"("form":)" + form + "}"; };
+    const std::string OFF = R"(,"mid":{"pulses":0},"high":{"pulses":0},"rand":{"pulses":0})";   /* the low hit alone */
+    std::vector<short> sine((size_t)(2 * SR)); for (size_t i = 0; i < sine.size(); i++) sine[i] = (short)(12000 * std::sin(PI2 * 220.0 * i / SR));   /* sustained 220 Hz */
+    auto peak = [&](const std::vector<float> &au, double t0, double t1) { double p = 0; for (long n = (long)(t0 * SR); n < (long)(t1 * SR) && 2 * n < (long)au.size(); n++) p = std::fmax(p, std::fabs(au[2 * n])); return p; };
+    /* 1 polymeter: low len 5 / mid 7 / high 16 */
+    {   const auto v = run(pt(R"("low":{"pulses":2,"len":5},"mid":{"pulses":3,"len":7},"high":{"pulses":5,"len":16},"rand":{"pulses":0})", "", "{}"), 600 / 16.0);
+        const int N = 600, LEN[3] = { 5, 7, 16 }, PUL[3] = { 2, 3, 5 };
+        std::vector<int> m(N, 0); int cnt[3] = {};
+        for (auto &o : v) if (o.k < N) { RCHK(1, std::fabs(o.t / SIX - o.k) < 1e-6 && o.s < 3); if (o.s < 3) { m[o.k] |= 1 << o.s; cnt[o.s]++; } }
+        for (int s = 0; s < 3; s++) {
+            for (int n = 0; n + LEN[s] < N; n++) RCHK(1, ((m[n] >> s) & 1) == ((m[n + LEN[s]] >> s) & 1));
+            int c0 = 0; for (int n = 0; n < LEN[s]; n++) c0 += (m[n] >> s) & 1;
+            RCHK(1, c0 == PUL[s]);
+        }
+        int first = 0;
+        for (int p = 1; p <= 560 && !first; p++) { bool eq = true; for (int n = 0; n + p < N && eq; n++) eq = m[n] == m[n + p]; if (eq) first = p; }
+        std::printf("seq rhythm 1: polymeter 5/7/16 (pulses 2/3/5) - %d/%d/%d onsets in %d steps, each periodic in its own len; the joint pattern first returns at step %d (want 560)\n", cnt[0], cnt[1], cnt[2], N, first);
+        RCHK(1, first == 560); }
+    /* 2 density: "A X", X 0.15 - at most 2 hits a bar per hit in X; A as the no-form render */
+    {   const std::string V = R"("low":{"pulses":6},"mid":{"pulses":7},"high":{"pulses":16},"rand":{"pulses":0})";
+        const auto a = run(pt(V, "", R"({"on":true,"order":"A X","sections":{"A":{"bars":4},"X":{"bars":2}}})"), 12), b = run(pt(V, "", "{}"), 12);
+        std::map<long long, int> per; for (auto &o : a) per[(o.k / 16) * 4 + o.s]++;
+        int worst = 0, xon = 0, aon = 0;
+        for (long long bar : { 4, 5, 10, 11 }) for (int s = 0; s < 3; s++) { const int c = per[bar * 4 + s]; worst = std::max(worst, c); xon += c; RCHK(2, c <= 2); }
+        for (int s = 0; s < 3; s++) aon += per[3 * 4 + s];
+        auto inA = [](const On &o) { return o.k < 192 && (o.k / 16) % 6 < 4; };
+        const auto aa = keep(a, inA), bb = keep(b, inA);
+        std::printf("seq rhythm 2: density - X (0.15) bars: %d onsets in 4 bars, worst %d a bar per hit (limit 2); an A bar %d; A's %zu onsets %s the no-form render's\n", xon, worst, aon, aa.size(), same(aa, bb) ? "equal" : "DIFFER from");
+        RCHK(2, xon > 0 && aon > xon / 4 && same(aa, bb) && !aa.empty()); }
+    /* 3 fills: fill 4 - bars 3 and 7 carry more mid + high than bars 2 and 6; low unchanged */
+    {   const std::string V = R"("low":{"pulses":4},"mid":{"pulses":3},"high":{"pulses":5},"rand":{"pulses":0})";
+        const auto a = run(pt(V, "", R"({"on":true,"fill":4,"order":"A","sections":{"A":{"bars":8}}})"), 8), b = run(pt(V, "", R"({"on":true,"order":"A","sections":{"A":{"bars":8}}})"), 8);
+        int mh[8] = {}; for (auto &o : a) if (o.k < 128 && (o.s == 1 || o.s == 2)) mh[o.k / 16]++;
+        auto low = [](const On &o) { return o.s == 0; };
+        std::printf("seq rhythm 3: fill 4 - mid+high onsets by bar %d %d %d [%d] %d %d %d [%d]; low %s\n", mh[0], mh[1], mh[2], mh[3], mh[4], mh[5], mh[6], mh[7], same(keep(a, low), keep(b, low)) ? "identical to no fill" : "CHANGED");
+        RCHK(3, mh[3] > mh[2] && mh[7] > mh[6] && same(keep(a, low), keep(b, low))); }
+    /* 4 build 2 before A -> B (and B -> A): the two bars before a change carry more than the two before them */
+    {   const std::string V = R"("low":{"pulses":4},"mid":{"pulses":3},"high":{"pulses":5},"rand":{"pulses":0})";
+        const auto a = run(pt(V, R"("build":2)", R"({"on":true,"order":"A B","sections":{"A":{"bars":4},"B":{"bars":4}}})"), 8);
+        int c[8] = {}; for (auto &o : a) if (o.k < 128) c[o.k / 16]++;
+        std::printf("seq rhythm 4: build 2 - onsets by bar %d %d [%d %d] %d %d [%d %d]\n", c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]);
+        RCHK(4, c[2] + c[3] > c[0] + c[1] && c[6] + c[7] > c[4] + c[5] && c[3] >= c[2]); }
+    /* 5 ratchets: ratchet 1 rN 4 at 16n - 90 bpm 4 onsets 41.7 ms apart, 160 bpm 3 (31.25 ms >= 25), -2 dB each; no click at a retrigger */
+    {   const std::string J = pt(R"("low":{"pulses":16,"ratchet":1,"rN":4})" + OFF, "", "{}");
+        for (int tempo : { 90, 160 }) {
+            const double six = 15.0 / tempo; const int want = tempo == 90 ? 4 : 3; std::vector<float> au;
+            const auto v = run(J, 8, 0, 11, tempo, &sine, &au);
+            std::map<long long, std::vector<On>> st; for (auto &o : v) if (o.k < 128) st[o.k].push_back(o);
+            double sp = 0, lv = 0, al = 0, clk = 0, pk0 = 0; int ns = 0;
+            for (auto &x : st) {
+                const auto &g = x.second; ns++;
+                RCHK(5, (int)g.size() == want); if ((int)g.size() != want) continue;
+                double pk[4] = {};
+                for (int i = 0; i < want; i++) {
+                    sp = std::fmax(sp, std::fabs(g[i].t - g[0].t - i * six / want));
+                    lv = std::fmax(lv, std::fabs(g[i].v - g[0].v + 2 * i));
+                    if (g[i].t > 0.6) clk = std::fmax(clk, click_at(au, g[i].t, SR));
+                    pk[i] = peak(au, g[i].t + 0.021, g[0].t + (i + 1) * six / want - 2 / SR);   /* after the last one's 20 ms fade */
+                }
+                pk0 = std::fmax(pk0, pk[0]);
+                if (g[0].t > 0.6) for (int i = 1; i < want; i++) al = std::fmax(al, std::fabs(20 * std::log10(pk[i] / pk[i - 1]) + 2));   /* past the point's 0.35 s fade-in */
+            }
+            std::printf("seq rhythm 5: ratchet at %d bpm - %d steps of %d onsets, %.2f ms apart (worst error %.2f samples), logged levels -2 dB +- %.3f, heard -2 dB +- %.3f (peak %.3f); click at a retrigger %.2f (limit 4)\n",
+                        tempo, ns, want, 1000 * six / want, sp * SR, lv, al, pk0, clk);
+            RCHK(5, ns >= 120 && sp <= 1 / SR && lv <= 0.3 && al <= 0.3 && clk <= 4 && six / want >= 0.025);
+        } }
+    /* 6 groove: swing16 / swing8 / shuffle / layback at amt 1 - delays only, from the tick grid */
+    {   std::vector<On> sw8;
+        for (const char *g : { "swing8", "swing16", "shuffle", "layback" }) {
+            const std::string G(g);
+            const auto v = run(pt(R"("low":{"pulses":16})" + OFF, R"("groove":{"t":")" + G + R"(","amt":1})", "{}"), 4);
+            double err = 0, early = 0, lat = 0, dv = 0;
+            for (size_t i = 0; i < v.size(); i++) {
+                const On &o = v[i]; const double off = o.t - o.k * SIX; const int kb = (int)(o.k % 16);
+                const double want = G == "swing16" ? (kb % 2 ? SIX / 3 : 0) : G == "layback" ? (kb == 4 || kb == 12 ? 0.020 : 0) : (kb % 4 == 2 ? 2 * SIX / 3 : 0);
+                err = std::fmax(err, std::fabs(off - want)); early = std::fmin(early, off); lat = std::fmax(lat, off);
+                if (G == "shuffle" && i < sw8.size()) dv = std::fmax(dv, std::fabs(o.v - sw8[i].v - (kb % 4 == 2 ? -2 : 0)));
+            }
+            if (G == "swing8") sw8 = v;
+            std::printf("seq rhythm 6: groove %s amt 1 - %zu onsets, latest %.2f ms, off its place by %.3f samples at worst, earliest %.6f s against the grid%s\n", g, v.size(), lat * 1000, err * SR, early,
+                        G == "shuffle" ? (dv <= 1e-9 ? "; off-8ths -2 dB against swing8" : "; off-8th level WRONG") : "");
+            RCHK(6, v.size() >= 60 && err <= 1 / SR && early >= -1e-9 && (G != "shuffle" || (dv <= 1e-9 && sw8.size() == v.size())));
+        } }
+    /* 7 accent len 3 pulses 1 db 6: every third step +6 dB (logged and heard, against the same point without) */
+    {   const std::string V = R"("low":{"pulses":16})" + OFF;
+        std::vector<float> aa, ab;
+        const auto a = run(pt(V, R"("accent":{"len":3,"pulses":1,"db":6})", "{}"), 4, 0, 11, 90, &sine, &aa), b = run(pt(V, "", "{}"), 4, 0, 11, 90, &sine, &ab);
+        RCHK(7, a.size() == b.size() && a.size() >= 60);
+        int cls = -1, acc = 0; double lerr = 0, herr = 0;
+        for (size_t i = 0; i < a.size() && i < b.size(); i++) {
+            const double d = a[i].v - b[i].v; const bool up = d > 3;
+            if (up) { acc++; if (cls < 0) cls = (int)(a[i].k % 3); RCHK(7, a[i].k % 3 == cls); }
+            else RCHK(7, a[i].k % 3 != cls || cls < 0);
+            lerr = std::fmax(lerr, std::fabs(d - (up ? 6 : 0)));
+            const double t = a[i].t; if (t + SIX > 10.6) continue;
+            herr = std::fmax(herr, std::fabs(20 * std::log10(peak(aa, t + 0.021, t + SIX - 2 / SR) / peak(ab, t + 0.021, t + SIX - 2 / SR)) - (up ? 6 : 0)));
+        }
+        std::printf("seq rhythm 7: accent 3/1 +6 dB - %d of %zu steps accented (every third, residue %d), logged +-%.3f dB, heard +-%.3f dB\n", acc, a.size(), cls, lerr, herr);
+        RCHK(7, acc * 3 >= (int)a.size() - 2 && acc * 3 <= (int)a.size() + 2 && lerr <= 0.5 && herr <= 0.5); }
+    /* 8 mutation 0.5 len 16: each loop differs from the last, never more than 2 steps from the original; a join replays the same */
+    {   const std::string V = R"("low":{"pulses":5})" + OFF, J = pt(V, R"("mutate":0.5)", "{}");
+        const auto a = run(J, 34), o = run(pt(V, "", "{}"), 1);
+        unsigned orig = 0, m[34] = {}; for (auto &x : o) if (x.k < 16) orig |= 1u << x.k;
+        for (auto &x : a) if (x.k < 34 * 16) m[x.k / 16] |= 1u << (x.k % 16);
+        int maxd = 0, same_in = 0, bnd = 0;
+        for (int b = 0; b < 34; b++) {
+            const int d = __builtin_popcount(m[b] ^ orig); maxd = std::max(maxd, d); RCHK(8, d <= 2);
+            if (b && b % 16) { same_in += m[b] == m[b - 1]; RCHK(8, m[b] != m[b - 1]); } else if (b) bnd += m[b] != m[b - 1];
+        }
+        const auto x = run(J, 13), y = run(J, 13, 9 * BAR);
+        auto late = [](const On &q) { return q.k >= 176; };
+        const auto xs = keep(x, late), ys = keep(y, late);
+        std::printf("seq rhythm 8: mutate 0.5 - 34 loops, at most %d steps from the original (limit 2), %d loops equal to the one before (inside a 16-loop replay), %d of 2 replay starts differ from the loop before; added at bar 9: from bar 11 %zu onsets %s\n",
+                    maxd, same_in, bnd, ys.size(), same(xs, ys) ? "identical" : "DIFFER");
+        RCHK(8, maxd >= 1 && same(xs, ys) && !ys.empty()); }
+    /* 9 A-3: every feature on - twice identical, another global draw seed bit-identical, another form seed different; a join plays the same */
+    {   auto full = [](int seed) { return std::string(R"({"steps":16,"idiom":0.4,"mutate":0.5,"build":2,"groove":{"t":"swing16","amt":0.6},"accent":{"len":5,"pulses":2,"rot":1,"db":4},)")
+            + R"("voices":{"low":{"pulses":5,"len":12,"ratchet":0.3,"rN":3,"stretch":0.5},"mid":{"pulses":3,"len":7,"ratchet":0.5,"rN":4},"high":{"pulses":7,"len":16,"ratchet":0.2},"rand":{"pulses":2,"len":9}},)"
+            + R"("form":{"on":true,"seed":)" + std::to_string(seed) + R"(,"fill":4,"vary":0.5,"order":"A B A' X F","sections":{"A":{"bars":2},"B":{"bars":2}}}})"; };
+        const std::string F9 = full(9);
+        const auto a = point_render(F9.c_str(), 0, 12, 11), b = point_render(F9.c_str(), 0, 12, 99), c = point_render(F9.c_str(), 0, 12, 11), d = point_render(full(10).c_str(), 0, 12, 11);
+        const auto x = run(F9, 9), y = run(F9, 9, 5 * BAR);
+        auto late = [](const On &q) { return q.k >= 112; };
+        const auto xs = keep(x, late), ys = keep(y, late);
+        std::printf("seq rhythm 9: every feature - twice %s, draw seed 11 vs 99 %s, form seed 9 vs 10 %s; added at bar 5: from bar 7 %zu onsets %s\n",
+                    a == c ? "identical" : "DIFFER", a == b ? "bit-identical" : "DIFFER", a != d ? "differ" : "IDENTICAL", ys.size(), same(xs, ys) ? "identical" : "DIFFER");
+        RCHK(9, a == b && a == c && a != d && same(xs, ys) && !ys.empty()); }
+    /* 10 clicks: section changes and fills while the low hit's stretch tail rings; equal density - the level holds */
+    {   const std::string J = pt(R"("low":{"pulses":8,"stretch":0.8},"mid":{"pulses":3},"high":{"pulses":0},"rand":{"pulses":0})", "",
+                                 R"({"on":true,"fill":4,"order":"A B","sections":{"A":{"bars":2},"B":{"bars":2,"density":1}}})");
+        std::vector<float> au; const auto v = run(J, 9, 0, 11, 90, nullptr, &au);
+        auto rms = [&](double t0) { double e = 0; long n = 0; for (long i = (long)(t0 * SR); i < (long)((t0 + BAR) * SR); i++, n++) e += (double)au[2 * i] * au[2 * i]; return 10 * std::log10(e / n + 1e-30); };
+        double worst = 0, wo = 0; int mid[9] = {};
+        for (auto &o : v) { if (o.k < 144 && o.s == 1) mid[o.k / 16]++; if (o.t > 0.6 && o.t < 9 * BAR) wo = std::fmax(wo, click_at(au, o.t, SR)); }
+        for (int b = 1; b <= 8; b++) {
+            const double c = click_at(au, b * BAR, SR), ring = 10 * std::log10(std::pow(peak(au, b * BAR - 0.05, b * BAR), 2) + 1e-30);
+            worst = std::fmax(worst, c);
+            std::printf("seq rhythm 10: bar %d (%s%s) - click %.2f (limit 4); the 50 ms before peaks %.1f dB%s\n", b, b % 4 < 2 ? "A" : "B", (b + 1) % 4 == 0 ? ", fill" : "", c, ring,
+                        b % 2 == 0 ? (", level " + std::to_string(rms(b * BAR) - rms((b - 1) * BAR)) + " dB against the bar before").c_str() : "");
+            RCHK(10, c <= 4 && ring > -60);
+        }
+        for (int b : { 2, 6 }) RCHK(10, std::fabs(rms(b * BAR) - rms((b - 1) * BAR)) <= 1);   /* A -> B, neither a fill */
+        std::printf("seq rhythm 10: mid onsets by bar %d %d %d [%d] %d %d %d [%d]; worst click at any onset %.2f\n", mid[0], mid[1], mid[2], mid[3], mid[4], mid[5], mid[6], mid[7], wo);
+        RCHK(10, mid[3] > mid[2] && mid[7] > mid[6]); }
+    int bad = 0; for (int t = 1; t <= 10; t++) { if (rf_n[t]) std::printf("seq rhythm %d: FAILED (%d checks)\n", t, rf_n[t]); bad += rf_n[t]; }
+    assert(bad == 0);
+}
 static void test_seq() {
     {   /* seq kept: a point with no form renders byte-identical to main 39bcc43 */
         struct K { const char *name, *json; int kind; uint64_t want; } ks[6] = {
@@ -1212,6 +1388,7 @@ static void test_seq() {
         std::printf("seq rhythm cfg: every new key reads back, absent is today's, junk clamps; patch read maximal (%zu bytes) median %.3f ms, worst %.3f (limit 1.0)\n", mx.size(), ms[25], ms.back());
         assert(ms[25] <= 1.0);
     }
+    test_seq_rhythm();
 }
 /* Light mode (seq 1b, .superpowers/sdd/2026-12-01-sequencer-form/light-mode-brief.md), alone with: node core_test.js light.
    The heavy routes of the -O2 table: metal x3 strum / strum / swells with the master FX typical, or all nine */
@@ -1386,6 +1563,7 @@ static void test_light() {
 int main(int argc, char **argv) {
     if (argc > 1 && !std::strcmp(argv[1], "light")) { test_light(); std::printf("core ok (light only)\n"); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "seq")) { test_seq(); std::printf("core ok (seq only)\n"); return 0; }
+    if (argc > 1 && !std::strcmp(argv[1], "seqr")) { test_seq_rhythm(); std::printf("core ok (seq rhythm only)\n"); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "fx")) { test_fx(); std::printf("core ok (fx only)\n"); return 0; }
     const float SR = 48000;
     const int B = 128;
