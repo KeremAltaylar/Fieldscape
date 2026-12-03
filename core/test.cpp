@@ -1169,6 +1169,8 @@ static void test_seq() {
 /* Light mode (seq 1b, .superpowers/sdd/2026-12-01-sequencer-form/light-mode-brief.md), alone with: node core_test.js light.
    The heavy routes of the -O2 table: metal x3 strum / strum / swells with the master FX typical, or all nine */
 static const uint64_t LIGHT_KEPT_TYP = 18058120839597833089ULL, LIGHT_KEPT_FULL = 1418868025064657008ULL, LIGHT_KEPT_SIMPLE = 13174386733425836593ULL;   /* recorded on e14351e, before light mode */
+struct LNote { int role; double f, t; };
+static void light_note(void *p, int role, double f, double, double t, double) { ((std::vector<LNote> *)p)->push_back(LNote{ role, f, t }); }
 static void test_light() {
     const float SR = 48000; const int B = 128;
     static const char *RT = R"({"version":17,"tempo":96,"key":50,"prog":[{"r":0,"q":"m7"},{"r":5,"q":"maj7"},{"r":7,"q":"7"},{"r":0,"q":"m9"}],%s,"zones":{"on":false},"bed":{"on":false},%s})";
@@ -1222,8 +1224,9 @@ static void test_light() {
            are not played, so what plays after the switch is a subset of level 0's notes (same time, same pitch), about 3 in 5 of a
            pool of 5 (before the fix every note played, retaking the capped voices) */
         /* read through fs_piece_roles: the notes sounding now on the sect and v3 roles (notes as played - a note given no voice
-           is not heard). Level 2 from 6 s: at most 3 (its own and 2 of the pool) from 9 s on, once level 0's notes have rung out;
-           level 0 itself shows more (the capped dealing would have retaken voices instead of leaving notes out) */
+           is not heard). Level 2 from 6 s: 3 voices (its own and 2 of the pool) from 9 s on, once level 0's notes have rung out -
+           the readout lists a note for its length, so a voice retaken (faded) for a chord's first note still lists its old note:
+           at most cap + 1 listed (the voices stay 3: the cost test's level 2 / level 1 would not hold otherwise); level 0 lists 5 */
         auto most = [&](int level) {
             unsigned seed = 11; int r; fs_device *pc = make(SIM, "", r, &seed); int m = 0; float o[2 * (2 + 16) + 18];
             for (int b = 0; b < (int)(14 * SR / B); b++) {
@@ -1233,8 +1236,40 @@ static void test_light() {
             }
             fs_destroy(pc); return m; };
         const int m0 = most(0), m2 = most(2);
-        std::printf("light voice cap: most notes sounding at once on a sect / v3 role, level 0 %d, level 2 %d (cap 3)\n", m0, m2);
-        assert(m0 > 3 && m2 <= 3);
+        std::printf("light voice cap: most notes listed at once on a sect / v3 role, level 0 %d, level 2 %d (3 voices; a retaken one's old note listed too)\n", m0, m2);
+        assert(m0 > 3 && m2 <= 4);
+    }
+    {   /* re-review: every chord keeps a note at level 2 - 1-, 2- and 3-note strums (voice, sect, v3), metal and a non-metal synth,
+           40 s: each chord level 0 plays (a role's notes within 60 ms) has a note at level 2 (the log hook names only notes that
+           sound), and no role lists more than its voices + 1 at once (a retaken voice's old note, as above) */
+        static const char *C123 = R"("comp":{"voice":{"style":"strum","rate":"8n","tones":[0],"spread":20},"sect":{"style":"strum","rate":"8n","tones":[0,1],"spread":20},"v3":{"style":"strum","rate":"4n","tones":[0,1,2],"spread":20}})";
+        for (int v = 0; v < 2; v++) {
+            const char *syn = v ? "metal" : "simple"; const int cap = v ? 1 : 3;
+            char voices[512]; std::snprintf(voices, sizeof voices, R"("voice":{"on":true,"synth":"%s"},"sect":{"on":true,"synth":"%s"},"v3":{"on":true,"synth":"%s"})", syn, syn, syn);
+            auto run = [&](int level, std::vector<LNote> &log, int &most) {
+                char buf[8192]; std::snprintf(buf, sizeof buf, RT, voices, C123);
+                unsigned seed = 11; fs_device *pc = fs_create("piece"); fs_prepare(pc, SR, B); fs_piece_test_hooks(pc, fixed_draw, &seed, light_note, &log);
+                const int r = fs_piece_add_route(pc, buf); float o[3 * (2 + 16)]; most = 0;
+                for (int b = 0; b < (int)(40 * SR / B); b++) {
+                    if (b == (int)(2 * SR / B)) fs_piece_light(pc, level);
+                    fs_piece_walk(pc, r, b / (60 * SR / B), 0); fs_process(pc, B);
+                    if (b >= (int)(8 * SR / B)) { fs_piece_roles(pc, o, 16); most = std::max(most, std::max((int)o[18 + 1], (int)o[36 + 1])); }
+                }
+                fs_destroy(pc); };
+            std::vector<LNote> n0, n2; int k0, k2; run(0, n0, k0); run(2, n2, k2);
+            int chords[4] = {}, silent[4] = {};
+            for (size_t i = 0; i < n0.size(); i++) {
+                const LNote &a = n0[i]; if (a.t < 3 || a.role < 1 || a.role > 3) continue;
+                bool first = true; for (size_t k = 0; k < i; k++) first &= !(n0[k].role == a.role && a.t - n0[k].t < 0.06 && a.t >= n0[k].t);
+                if (!first) continue;
+                chords[a.role]++; bool heard = false;
+                for (auto &b : n2) heard |= b.role == a.role && b.t >= a.t - 1e-6 && b.t < a.t + 0.06;
+                silent[a.role] += !heard;
+            }
+            std::printf("light every chord keeps a note, %s at level 2: chords of 1 / 2 / 3 notes %d / %d / %d, silent %d / %d / %d; most at once on sect / v3 %d (cap %d; level 0 %d)\n",
+                        syn, chords[1], chords[2], chords[3], silent[1], silent[2], silent[3], k2, cap, k0);
+            assert(chords[1] > 20 && chords[2] > 20 && chords[3] > 10 && !silent[1] && !silent[2] && !silent[3] && k2 <= cap + 1);
+        }
     }
     {   /* 4: it only rises (no way back up within a session) */
         const auto a = render(MET, TYP, 8, { { 2, 2 } }), b = render(MET, TYP, 8, { { 2, 2 }, { 4, 0 }, { 5, 1 } });

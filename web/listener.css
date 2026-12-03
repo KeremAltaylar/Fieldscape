@@ -57,7 +57,7 @@ header, #panel, #patchbar, #pacerbar, #readout, #markbar, #sheet, #layers-btn { 
 }
 #ls #ls-grip { height: 44px; margin-bottom: calc(-1 * var(--s-2)); padding: 0; border: 0; background: none; display: grid; place-items: center; }
 /* light mode's tag: in the grip's strip, at its right, out of the flow */
-.ls-chip.ls-light { position: absolute; top: 11px; right: var(--s-4); background: var(--panel); }
+.ls-chip.ls-light { position: absolute; top: 11px; right: var(--s-4); background: var(--panel); pointer-events: none; }   /* taps reach the grip */
 .ls-chip.ls-light[hidden] { display: none; }
 #ls-grip span { width: 38px; height: 4px; border-radius: 2px; background: var(--hairline); }
 #ls-walk { display: flex; flex-direction: column; gap: var(--s-3); }

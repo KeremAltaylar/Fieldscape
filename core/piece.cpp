@@ -624,6 +624,7 @@ struct Role {
     double busy[NSYNTH][NPOOL] = {};
     bool synced[NSYNTH][NPOOL] = {};  /* set up as inst is (audio thread, at a chord's first use after a swap) */
     unsigned deal = 0;
+    long long ctk = -1; bool csnd = false;   /* light mode's voice cap: the tick of the chord being dealt, and whether it sounds yet */
     template <class F> void each(F f) {     /* what plays the role now: inst and its set-up pool */
         if (cur < 0 || !inst[cur]) return;
         f(inst[cur].get()); for (int j = 0; j < NPOOL; j++) if (synced[cur][j]) f(pool[cur][j].get());
@@ -1743,8 +1744,10 @@ struct Piece : Device {
     }
     /* a note sounded: the log hook, the sampler's and pluck's settings, a pitch change under a ringing voice faded, the attack
        (gms > 0: its pitch ramps from gfrom - or from where the pitch is now, gfrom <= 0 - to f over gms ms), the heard slots */
+    bool ldrop = false;   /* light mode: the voice cap left this note unplayed (no log hook for it) */
     void sound(int role, Role *rr, Synth *sy, double f, double dur, double t, double vel, bool composed, double gfrom, double gms) {
-        if (on_note) on_note(note_ctx, role, f, dur, t, vel);
+        const bool dropped = ldrop && !sy; ldrop = false;
+        if (on_note && !dropped) on_note(note_ctx, role, f, dur, t, vel);
         if (!sy) return;
         /* a composed route's pluck takes its notes' level (level match); everything else of Free's is untouched */
         if (patch.comp.on && rr && rr->cur == PLUCK && sy) static_cast<PluckSynth *>(sy)->accent.setValueAtTime(composed ? vel : 1, t);
@@ -2335,9 +2338,22 @@ struct Piece : Device {
     /* C1: a chord's next note's voice - the role's instrument or one of its pool, in turn; busy until the note has rung out */
     Synth *chord_voice(Role &r, double end) {
         Synth *s = r.sy(); if (!s || is_sampler(r.cur)) return s;
-        const int j = (int)(r.deal++ % (Role::pool_n(r.cur) + 1)) - 1;
-        if (j >= light_pool(light, r.cur)) return nullptr;   /* light mode: dealt as at level 0, a note for a voice over the cap is not
-                                                                 played - no voice is taken sooner than at level 0 (note() skips null) */
+        int j = (int)(r.deal++ % (Role::pool_n(r.cur) + 1)) - 1;
+        const int cap = light_pool(light, r.cur);
+        if (cap < Role::pool_n(r.cur)) {   /* light mode's voice cap (level 0 never comes here). Dealt as at level 0, a note for a voice
+                                              over the cap is not played - no voice is taken sooner - unless its chord (the notes of one
+                                              tick) has none sounding yet: then it takes an in-cap voice that is free, else the role's own,
+                                              retaken with note()'s 6-12 ms fade as level 0 retakes every voice - every chord keeps a note.
+                                              (Taking the over-cap voice instead, never retaking, gave back most of the cut: level 2 / level 1
+                                              p99.9 0.83 on metal x3) */
+            if (r.ctk != ticks) { r.ctk = ticks; r.csnd = false; }
+            if (j >= cap) {
+                if (r.csnd) { ldrop = true; return nullptr; }
+                const double now = (double)frame / sr; j = -1;
+                if (s->sounding(now)) for (int k = 0; k < cap; k++) if (r.synced[r.cur][k] && r.busy[r.cur][k] <= now) { j = k; break; }
+            }
+            r.csnd = true;
+        }
         if (j < 0 || !r.synced[r.cur][j]) return s;
         Synth *p = r.pool[r.cur][j].get(); const Envelope *e = p->amp();
         r.busy[r.cur][j] = std::max(r.busy[r.cur][j], end + (e ? e->release : 4) + 0.1);
