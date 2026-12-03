@@ -22,21 +22,7 @@ namespace {
 
 const int SLOTS = 4;
 
-std::string dump(const Json *j) {   /* back to text for the piece's own parser */
-    if (!j) return "{}";
-    switch (j->kind) {
-    case Json::NUL: return "null";
-    case Json::BOOL: return j->b ? "true" : "false";
-    case Json::NUM: { char b[32]; std::snprintf(b, sizeof b, "%.17g", j->num); return b; }
-    case Json::STR: { std::string o = "\""; for (char c : j->str) { if (c == '"' || c == '\\') o += '\\'; o += c; } return o + "\""; }
-    case Json::ARR: { std::string o = "["; for (size_t i = 0; i < j->arr.size(); i++) { if (i) o += ","; o += dump(&j->arr[i]); } return o + "]"; }
-    default: {
-        std::string o = "{";
-        for (size_t i = 0; i < j->obj.size(); i++) { if (i) o += ","; Json k; k.kind = Json::STR; k.str = j->obj[i].first; o += dump(&k) + ":" + dump(&j->obj[i].second); }
-        return o + "}";
-    }
-    }
-}
+std::string dump(const Json *j) { return json_dump(j); }   /* back to text for the piece's own parser */
 std::string esc(const std::string &s) { Json k; k.kind = Json::STR; k.str = s; return dump(&k); }
 
 struct Point {                        /* a soundscape recording: a stretch voice */

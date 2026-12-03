@@ -1,5 +1,7 @@
 /* Just enough JSON to read a feature's patch and rhythm (main thread only). */
 #pragma once
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -39,8 +41,8 @@ private:
                 ws(p); Json key;
                 if (*p != '"' || !value(p, key)) return false;
                 ws(p); if (*p != ':') return false; p++;
-                Json v; if (!value(p, v)) return false;
-                out.obj.emplace_back(key.str, std::move(v));
+                out.obj.emplace_back(std::move(key.str), Json());   /* seq 1b: built in place, not built then moved */
+                if (!value(p, out.obj.back().second)) { out.obj.pop_back(); return false; }
                 ws(p);
                 if (*p == ',') { p++; continue; }
                 if (*p == '}') { p++; return true; }
@@ -51,8 +53,8 @@ private:
             p++; out.kind = ARR; ws(p);
             if (*p == ']') { p++; return true; }
             for (;;) {
-                Json v; if (!value(p, v)) return false;
-                out.arr.push_back(std::move(v));
+                out.arr.emplace_back();
+                if (!value(p, out.arr.back())) { out.arr.pop_back(); return false; }
                 ws(p);
                 if (*p == ',') { p++; continue; }
                 if (*p == ']') { p++; return true; }
@@ -80,6 +82,13 @@ private:
         if (!std::strncmp(p, "true", 4)) { p += 4; out.kind = BOOL; out.b = true; return true; }
         if (!std::strncmp(p, "false", 5)) { p += 5; out.kind = BOOL; out.b = false; return true; }
         if (!std::strncmp(p, "null", 4)) { p += 4; out.kind = NUL; return true; }
+        {   /* seq 1b: a whole number of <= 15 digits ends at a delimiter - exact as a double, without strtod (slow in wasm) */
+            const char *q = p + (*p == '-'); long long v = 0; int nd = 0;
+            while (*q >= '0' && *q <= '9' && nd < 16) { v = v * 10 + (*q++ - '0'); nd++; }
+            if (nd && nd <= 15 && (*q == ',' || *q == ']' || *q == '}' || *q == ' ' || *q == '\n' || *q == '\r' || *q == '\t' || !*q)) {
+                out.num = *p == '-' ? -(double)v : (double)v; out.kind = NUM; p = q; return true;
+            }
+        }
         char *end = nullptr;
         out.num = std::strtod(p, &end);
         if (end == p) return false;
@@ -87,3 +96,35 @@ private:
         return true;
     }
 };
+
+/* back to text (the piece reads a rhythm or patch as text): one buffer appended to, integers without the float formatter.
+   seq 1b: the recursive string-returning version cost 0.35 ms on a form melody's rhythm, on the audio thread (a setter's edit).
+   The text is the same as before: %.17g of an integer below 1e15 prints it whole; -0 keeps the float path. */
+inline void json_dump_to(const Json *j, std::string &o) {
+    if (!j) { o += "{}"; return; }
+    switch (j->kind) {
+    case Json::NUL: o += "null"; return;
+    case Json::BOOL: o += j->b ? "true" : "false"; return;
+    case Json::NUM: {
+        char b[32]; const double x = j->num;
+        if (std::fabs(x) < 1e15 && x == (double)(long long)x && !(x == 0 && std::signbit(x))) {   /* digits by hand: snprintf is slow in wasm */
+            long long v = (long long)x; int n = 0; const bool neg = v < 0; if (neg) v = -v;
+            do { b[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+            if (neg) o += '-';
+            while (n) o += b[--n];
+            return;
+        }
+        std::snprintf(b, sizeof b, "%.17g", x);
+        o += b; return; }
+    case Json::STR: o += '"'; for (char c : j->str) { if (c == '"' || c == '\\') o += '\\'; o += c; } o += '"'; return;
+    case Json::ARR: o += '['; for (size_t i = 0; i < j->arr.size(); i++) { if (i) o += ','; json_dump_to(&j->arr[i], o); } o += ']'; return;
+    default:
+        o += '{';
+        for (size_t i = 0; i < j->obj.size(); i++) {
+            if (i) o += ',';
+            Json k; k.kind = Json::STR; k.str = j->obj[i].first; json_dump_to(&k, o); o += ':'; json_dump_to(&j->obj[i].second, o);
+        }
+        o += '}';
+    }
+}
+inline std::string json_dump(const Json *j) { std::string o; o.reserve(512); json_dump_to(j, o); return o; }

@@ -24,6 +24,17 @@
 /* Every note the route engine plays over a 60 s walk, hashed (frequencies to 1 mHz), with fixed draws. */
 #define ROUTE_NOTES_HASH 11448281553059379543ULL   /* today's engine, captured 2026-09-30 before the harmony core */
 struct NoteLog { std::vector<double> f; std::vector<int> role; };
+static std::string dump_ref(const Json *j) {   /* seq 1b: engine.cpp's dump before json_dump, the text json_dump must match */
+    if (!j) return "{}";
+    switch (j->kind) {
+    case Json::NUL: return "null";
+    case Json::BOOL: return j->b ? "true" : "false";
+    case Json::NUM: { char b[32]; std::snprintf(b, sizeof b, "%.17g", j->num); return b; }
+    case Json::STR: { std::string o = "\""; for (char c : j->str) { if (c == '"' || c == '\\') o += '\\'; o += c; } return o + "\""; }
+    case Json::ARR: { std::string o = "["; for (size_t i = 0; i < j->arr.size(); i++) { if (i) o += ","; o += dump_ref(&j->arr[i]); } return o + "]"; }
+    default: { std::string o = "{"; for (size_t i = 0; i < j->obj.size(); i++) { if (i) o += ","; Json k; k.kind = Json::STR; k.str = j->obj[i].first; o += dump_ref(&k) + ":" + dump_ref(&j->obj[i].second); } return o + "}"; }
+    }
+}
 static double fixed_draw(void *p) { unsigned *s = (unsigned *)p; *s = *s * 1664525u + 1013904223u; return (*s >> 8) / 16777216.0; }
 static void log_note(void *p, int role, double f, double, double, double) { ((NoteLog *)p)->f.push_back(f); ((NoteLog *)p)->role.push_back(role); }
 static NoteLog walk_notes(const char *patch, int default_tuning) {
@@ -847,6 +858,212 @@ static void test_seq() {
             fs_destroy(q2);
         }
         std::printf("seq melody form live: order A B x2 bars - index 0 0 1 1 0 0, bar 0 1 0 1 0 1, pass 0 0 0 0 1 1; no form -> 0, no handle -> -1\n"); }
+    {   /* seq 1b (Kerem on v8.1: "clicks and clips"): a rich form point against an old point of like density, same envelope and
+           slices, rendered block by block side by side (timing on a loaded PC lifts both). Per render: peak, blocks over the
+           mix's ceiling (0.8913, where its limiter acts), the second-difference click scan per 128-block against the 500 ms
+           before (click_at's ratio, every block), click_at at every onset and every grid note's end, and block cost. */
+        const double SR = 48000, SIX = 60.0 / 90 / 4, BAR = 16 * SIX, CEIL = 0.891251; const int B = 128; const double SECS = 64;
+        auto pat = [](int n, int salt, bool chance) {
+            static const int CO[9] = { 0, 1, 2, 3, 7, 8, 9, 10, 11 };
+            std::string o = "[";
+            for (int i = 0; i < n; i++) o += std::string(i ? "," : "") + "[" + std::to_string((i * 3 + salt + 1) % 6 - 1) + "," + std::to_string(i % 5) + "," + (i % 7 == 3 ? "1" : "0") + ","
+                + (i % 4 == 0 ? "1" : "0") + "," + (chance && i % 2 ? "50" : "100") + "," + std::to_string(chance && i % 3 == 0 ? CO[(i / 3 + salt) % 9] : 0) + "]";
+            return o + "]"; };
+        const char *FORM = R"({"on":true,"seed":7,"fill":4,"vary":0.5,"order":"ABFA'CXB'A","sections":{"A":{"bars":4,"dev":"auto"},"B":{"bars":2,"dev":["augment",0]},"C":{"bars":2,"pat":2,"dev":["rotate",3]},"F":{"bars":1},"X":{"bars":1}}})";
+        const Json fj = Json::parse(FORM); form::Cfg fc; form::form_of(&fj, fc);
+        const char *ENV[4] = { R"("gate":0.8,"attack":0.02,"release":0.4,"sustain":0.6)", R"("gate":1,"attack":0,"decay":0,"release":0.02,"sustain":1)",
+                               R"("gate":0.3,"attack":0,"release":0.05)", R"("gate":1,"attack":0.3,"release":0.6)" };
+        const char *SLS[2] = { R"("slices":[[2.0,0.4,220],[2.4,0.4,0],[2.8,0.4,330],[3.2,0.4,0],[3.6,0.35,440]])",
+                               R"("slices":[[0,0.2,220],[0.2,0.2,0],[0.4,0.2,330],[0.6,0.2,0],[0.8,0.2,440],[1,0.2,0],[1.2,0.2,0],[1.4,0.2,0]])" };
+        struct Out { std::vector<float> o; MLog ml; std::vector<double> ms; };
+        auto render2 = [&](const std::string &ja, const std::string &jb, Out &a, Out &b) {   /* the two points, each in its own piece, block by block */
+            fs_device *pc[2]; unsigned sd[2] = { 11, 11 }; int r[2]; Out *out[2] = { &a, &b }; const std::string *js[2] = { &ja, &jb };
+            for (int k = 0; k < 2; k++) {
+                pc[k] = fs_create("piece"); fs_prepare(pc[k], (float)SR, B); fs_piece_test_hooks(pc[k], fixed_draw, &sd[k], mlog_note, &out[k]->ml);
+                r[k] = fs_piece_add_route(pc[k], "{\"version\":17,\"key\":50,\"tempo\":90,\"prog\":[{\"r\":0,\"q\":\"m7\"}],\"voice\":{\"on\":false},\"sect\":{\"on\":false},\"v3\":{\"on\":false},\"bed\":{\"on\":false},\"zones\":{\"on\":false},\"rfx\":{\"drive\":0,\"delayWet\":0,\"revWet\":0,\"cutoff\":20000}}");
+                const int h = fs_piece_rhythm_add(pc[k], js[k]->c_str(), 2);
+                const int n = (int)(4 * SR); short *q = fs_alloc_i16(n); uint32_t s = 5; double lp = 0;
+                for (int i = 0; i < n; i++) { s = s * 1664525u + 1013904223u; lp += 0.4 * ((((int)(s >> 8) - 8388608) / 8388608.0) - lp); q[i] = i < n / 2 ? (short)(16000 * lp) : (short)(12000 * std::sin(6.283185307179586 * 220.0 * i / SR)); }
+                fs_piece_rhythm_source(pc[k], h, 0, 1, n, q); fs_piece_rhythm_gain(pc[k], h, 1);
+                out[k]->o.reserve((size_t)(SECS * SR / B) * B * 2);
+            }
+            for (int blk = 0; blk < (int)(SECS * SR / B); blk++) for (int k0 = 0; k0 < 2; k0++) {
+                const int k = (blk + k0) & 1;   /* alternate which goes first */
+                fs_piece_walk(pc[k], r[k], 0.3, 0);
+                auto t0 = std::chrono::steady_clock::now(); fs_process(pc[k], B);
+                out[k]->ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+                const float *l = fs_out(pc[k], 0), *rr = fs_out(pc[k], 1); for (int i = 0; i < B; i++) { out[k]->o.push_back(l[i]); out[k]->o.push_back(rr[i]); }
+            }
+            fs_destroy(pc[0]); fs_destroy(pc[1]);
+        };
+        struct Stat { double smooth = 0, smooth_t = 0; double peak, worst, onset_worst, end_worst, d2max, p999, mx; int over, n4, notes, o15; double worst_t; };
+        auto scan = [&](const Out &x, bool grid, const char *name) {
+            Stat s{}; const std::vector<float> &o = x.o; const long N = (long)o.size() / 2; const int NB = (int)(N / B);
+            std::vector<double> bd(NB, 0.0);
+            for (long n = 0; n < N; n++) {
+                for (int c = 0; c < 2; c++) s.peak = std::fmax(s.peak, std::fabs(o[2 * n + c]));
+                if (n >= 2) for (int c = 0; c < 2; c++) { const double d = std::fabs((double)o[2 * n + c] - 2.0 * o[2 * (n - 1) + c] + o[2 * (n - 2) + c]); bd[n / B] = std::fmax(bd[n / B], d); }
+            }
+            std::vector<double> bp(NB, 0.0);
+            for (int b = 0; b < NB; b++) { double pk = 0; for (int i = 0; i < B; i++) pk = std::fmax(pk, std::fmax(std::fabs(o[2 * (b * B + i)]), std::fabs(o[2 * (b * B + i) + 1]))); s.over += pk > CEIL; bp[b] = pk; }
+            for (int b = 1; b < NB; b++) { const double r = bd[b] / std::fmax(std::fmax(bp[b], bp[b - 1]), 0.01); if (r > s.smooth) { s.smooth = r; s.smooth_t = b * B / SR; } }
+            std::vector<std::pair<double, int>> ev;
+            for (int b = 188; b < NB; b++) {   /* 500 ms before: 188 blocks */
+                double a = 0; for (int q = b - 188; q < b; q++) a = std::fmax(a, bd[q]);
+                const double r = bd[b] / std::fmax(a, 1e-4); ev.push_back({ r, b }); s.n4 += r > 4; s.d2max = std::fmax(s.d2max, bd[b]);
+            }
+            {   long pi = 0; double pv = 0, e2 = 0; for (long n = 0; n < N; n++) { e2 += (double)o[2 * n] * o[2 * n]; if (std::fabs(o[2 * n]) > pv) { pv = std::fabs(o[2 * n]); pi = n; } }
+                const double tp = pi / SR; std::printf("    %s rms %.1f dB; peak %.4f at %.4f s, notes sounding:", name, 10 * std::log10(e2 / N + 1e-30), pv, tp);
+                for (size_t i = 0; i < x.ml.t.size(); i++) if (x.ml.t[i] <= tp && x.ml.t[i] + (grid ? x.ml.len[i] : 0.4) > tp) std::printf(" [%.3f s step %d f %.1f len %.3f]", x.ml.t[i], x.ml.at[i], x.ml.f[i], x.ml.len[i]);
+                std::printf("\n"); }
+            std::sort(ev.rbegin(), ev.rend()); s.worst = ev.empty() ? 0 : ev[0].first; s.worst_t = ev.empty() ? 0 : ev[0].second * B / SR;
+            s.notes = (int)x.ml.t.size();
+            for (size_t i = 0; i < x.ml.t.size(); i++) {
+                if (x.ml.t[i] > 0.6 && x.ml.t[i] < SECS - 0.1) s.onset_worst = std::fmax(s.onset_worst, click_at(o, x.ml.t[i], SR));
+                const double e = x.ml.t[i] + x.ml.len[i];
+                if (grid && e > 0.6 && e < SECS - 0.1) s.end_worst = std::fmax(s.end_worst, click_at(o, e, SR));
+            }
+            std::vector<double> ms(x.ms.begin() + 375, x.ms.end()); std::sort(ms.begin(), ms.end());
+            s.p999 = ms[(size_t)(ms.size() * 0.999)]; s.mx = ms.back(); for (double m : ms) s.o15 += m > 1.5;
+            {   /* cost at boundaries: blocks holding a section start, a bar start, or neither (medians and maxima) */
+                std::vector<double> sec, bar, rest;
+                for (int b = 375; b < (int)x.ms.size(); b++) {
+                    const long long t0 = (long long)b * B, t1 = t0 + B, bt = (long long)std::ceil(t0 / (BAR * SR));
+                    const bool hasbar = bt * BAR * SR < t1;
+                    (hasbar ? (form::at(fc, bt).bar_in == 0 ? sec : bar) : rest).push_back(x.ms[b]);
+                }
+                auto med = [](std::vector<double> v) { if (v.empty()) return 0.0; std::sort(v.begin(), v.end()); return v[v.size() / 2]; };
+                auto mxv = [](const std::vector<double> &v) { double m = 0; for (double y : v) m = std::fmax(m, y); return m; };
+                std::printf("    %s cost: section-start blocks %zu median %.3f max %.3f; bar blocks %zu median %.3f max %.3f; others median %.3f max %.3f ms\n", name,
+                            sec.size(), med(sec), mxv(sec), bar.size(), med(bar), mxv(bar), med(rest), mxv(rest));
+            }
+            for (int e = 0; e < 3 && e < (int)ev.size(); e++) {   /* the worst block events: when, the note sounding into it, the section */
+                const double t = ev[e].second * B / SR; int ni = -1; for (size_t i = 0; i < x.ml.t.size(); i++) if (x.ml.t[i] <= t + B / SR) ni = (int)i;
+                const form::Pos p = form::at(fc, (long long)(t / BAR));
+                std::printf("    %s event %d: %.4f s ratio %.2f d2 %.5f; last note %.4f s step %d len %.3f%s; bar %lld %s\n", name, e, t, ev[e].first, bd[ev[e].second],
+                            ni >= 0 ? x.ml.t[ni] : -1, ni >= 0 ? x.ml.at[ni] : -1, ni >= 0 ? x.ml.len[ni] : 0, grid ? "" : " (old path: len not logged)",
+                            (long long)(t / BAR), grid ? std::string(1, "ABCFX"[p.sec]).append(p.prime ? "'" : "").c_str() : "-");
+            }
+            return s;
+        };
+        {   /* the whole live route, as Kerem's: fm/fm/am arpeggio-strum-swells + the master's typical preset + two Melody points -
+               rich forms (v8.1), the same points without form (v8.0's code path: the kept hashes), and the route alone; 60 s each,
+               the three pieces block by block in rotation */
+            const char *RT = R"({"version":17,"tempo":96,"key":50,"prog":[{"r":0,"q":"m7"},{"r":5,"q":"maj7"},{"r":7,"q":"7"},{"r":0,"q":"m9"}],"voice":{"on":true,"synth":"fm"},"sect":{"on":true,"synth":"fm"},"v3":{"on":true,"synth":"am"},"zones":{"on":false},"bed":{"on":false},)"
+                             R"("comp":{"voice":{"style":"arpeggio","rate":"16n"},"sect":{"style":"strum","rate":"8n","tones":[0,1,2,3,4],"spread":20},"v3":{"style":"swells","rate":"2n","tones":[0,1,2,3,4]}},)"
+                             R"("mfx":{"ret":1,"phase":{"mix":1},"comb":{"mix":1},"cloud":{"mix":1},"echo":{"mix":1},"space":{"mix":1},"mods":[{"src":"lfo1","dst":"comb.hz","amt":0.2},{"src":"env","dst":"cloud.dens","amt":0.3}]}})";
+            std::vector<std::string> pts[3];
+            for (int k = 0; k < 2; k++) {
+                pts[0].push_back(R"({"melody":{"vary":0.5,)" + std::string(ENV[0]) + "," + SLS[1] + R"(,"len":64,"steps":)" + pat(64, k, true) + R"(,"pats":[{"len":48,"steps":)" + pat(48, k + 1, true)
+                    + R"(},{"len":32,"steps":)" + pat(32, k + 2, true) + R"(}],"chain":[["repeat",0],["augment",0],["rotate",5],["seq",2],["diminish",0],["invert",0],["retro",0],["seq",-3]],"cadence":"auto","breath":2},"form":)" + FORM + "}");
+                pts[1].push_back(R"({"melody":{"vary":0.5,)" + std::string(ENV[0]) + "," + SLS[1] + R"(,"steps":)" + pat(16, k, false) + "}}");
+            }
+            fs_device *pc[3]; unsigned sd[3] = { 3, 3, 3 }; int r[3]; std::vector<double> ms[3];
+            for (int v = 0; v < 3; v++) {
+                pc[v] = fs_create("piece"); fs_prepare(pc[v], (float)SR, B); fs_piece_test_hooks(pc[v], fixed_draw, &sd[v], nullptr, nullptr);
+                r[v] = fs_piece_add_route(pc[v], RT);
+                for (auto &j : pts[v]) {
+                    const int h = fs_piece_rhythm_add(pc[v], j.c_str(), 2);
+                    const int n = (int)(4 * SR); short *q = fs_alloc_i16(n); uint32_t s = 5; double lp = 0;
+                    for (int i = 0; i < n; i++) { s = s * 1664525u + 1013904223u; lp += 0.4 * ((((int)(s >> 8) - 8388608) / 8388608.0) - lp); q[i] = i < n / 2 ? (short)(16000 * lp) : (short)(12000 * std::sin(6.283185307179586 * 220.0 * i / SR)); }
+                    fs_piece_rhythm_source(pc[v], h, 0, 1, n, q); fs_piece_rhythm_gain(pc[v], h, 1);
+                }
+            }
+            double pk[3] = {}; long over[3] = {};
+            for (int k = 0; k < (int)(60 * SR / B); k++) for (int v0 = 0; v0 < 3; v0++) {
+                const int v = (k + v0) % 3; fs_piece_walk(pc[v], r[v], k / 11250.0 - std::floor(k / 11250.0), 0);
+                auto t0 = std::chrono::steady_clock::now(); fs_process(pc[v], B);
+                if (k >= 375) ms[v].push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+                for (int c = 0; c < 2; c++) for (int i = 0; i < B; i++) { const double a = std::fabs(fs_out(pc[v], c)[i]); pk[v] = std::fmax(pk[v], a); over[v] += a > CEIL; }
+            }
+            const char *NM[3] = { "route + 2 form Melody (v8.1)", "route + 2 old Melody (v8.0 path)", "route alone" };
+            for (int v = 0; v < 3; v++) {
+                fs_destroy(pc[v]);
+                std::vector<double> s = ms[v]; std::sort(s.begin(), s.end()); double mean = 0; int o15 = 0; for (double m : s) { mean += m / s.size(); o15 += m > 1.5; }
+                std::printf("seq 1b live route: %s - mean %.4f p99 %.3f p99.9 %.3f max %.3f ms, %d blocks over 1.5 ms; peak %.4f, %ld samples over the ceiling\n", NM[v], mean,
+                            s[(size_t)(s.size() * 0.99)], s[(size_t)(s.size() * 0.999)], s.back(), o15, pk[v], over[v]);
+            }
+            assert(over[0] == 0 && pk[0] <= pk[1] * 1.1);   /* clips: the form points push the mix no harder than the old ones */
+        }
+        {   /* the cadence search's worst case: no step ever sounds (p 0), so every occurrence's search walks its 8 loops back */
+            std::string z = "["; for (int i = 0; i < 64; i++) z += std::string(i ? "," : "") + "[" + std::to_string(i % 5) + ",0,0,0,0,0]"; z += "]";
+            auto js = [&](const char *cad) { return std::string(R"({"melody":{"len":64,"steps":)") + z + R"(,"chain":[["diminish",0],["augment",0],["diminish",0],["rotate",5],["diminish",0],["augment",0],["diminish",0],["retro",0]],"cadence":")" + cad
+                + R"(","breath":0,)" + SLS[0] + R"(},"form":{"on":true,"order":"ABACABAC","sections":{"A":{"bars":1},"B":{"bars":1},"C":{"bars":1}}}})"; };
+            Out a, b; render2(js("auto"), js("off"), a, b);
+            std::vector<double> ca, cb, oa, ob;
+            for (int k = 375; k < (int)a.ms.size(); k++) { const long long t0 = (long long)k * B; const bool sec = (long long)std::ceil(t0 / (BAR * SR)) * BAR * SR < t0 + B;
+                (sec ? ca : oa).push_back(a.ms[k]); (sec ? cb : ob).push_back(b.ms[k]); }
+            auto mx = [](const std::vector<double> &v) { double m = 0; for (double y : v) m = std::fmax(m, y); return m; };
+            auto md = [](std::vector<double> v) { std::sort(v.begin(), v.end()); return v[v.size() / 2]; };
+            std::printf("seq 1b cadence search worst case: section-start blocks (%zu) cadence auto median %.3f max %.3f ms, cadence off median %.3f max %.3f; other blocks auto median %.3f off %.3f\n",
+                        ca.size(), md(ca), mx(ca), md(cb), mx(cb), md(oa), md(ob));
+        }
+        {   /* a setter's edit on the audio thread (the worklet's "upsert"): the feature parsed (fs_engine_upsert) and the point's rhythm read
+               (fs_piece_rhythm_config) - a generated three-pattern form melody against a v8.0 melody, the same 200-peak recording (the page keeps 200) */
+            std::string peaks = "["; for (int i = 0; i < 200; i++) peaks += std::string(i ? "," : "") + std::to_string((i * 37 % 100) / 100.0); peaks += "]";
+            std::string st = "["; for (int i = 0; i < 64; i++) st += std::string(i ? "," : "") + "[" + std::to_string(i % 6 - 1) + "," + std::to_string(i % 8) + ",1,1,50," + std::to_string(i % 12) + "]"; st += "]";
+            const std::string NEWR = R"({"melody":{"len":64,"steps":)" + st + R"(,"pats":[{"len":64,"steps":)" + st + R"(},{"len":64,"steps":)" + st + R"(}],"chain":[["seq",1],["repeat",0],["invert",0],["retro",0],["rotate",3],["augment",0],["diminish",0],["fragment",8]],"cadence":"auto","breath":2,)" + SLS[1] + R"(},)"
+                + R"("form":{"on":true,"seed":7,"fill":4,"vary":0.5,"order":"ABA'CFXABA'CFXAB'CX","sections":{"A":{"bars":4,"dev":["seq",2]},"B":{"bars":4,"dev":"auto"},"C":{"bars":2,"pat":2},"F":{"bars":1},"X":{"bars":2}}}})";
+            const std::string OLDR = R"({"melody":{"steps":)" + pat(16, 0, false) + "," + SLS[1] + "}}";
+            for (int v = 0; v < 2; v++) {
+                const std::string &rj = v ? OLDR : NEWR;
+                fs_engine *e = fs_engine_create((float)SR, B); std::vector<double> ue, rc;
+                fs_device *pc = fs_create("piece"); fs_prepare(pc, (float)SR, B); const int h = fs_piece_rhythm_add(pc, rj.c_str(), 2); fs_process(pc, B);
+                for (int rep = 0; rep < 55; rep++) {
+                    const std::string f = R"({"type":"Feature","geometry":{"type":"Point","coordinates":[29.02,41.0]},"properties":{"id":"m1","kind":"point","name":"M","has_audio":true,"storage_path":"m1.webm","audio_mode":"melody","audio":{"duration_s":4,"peaks":)"
+                        + peaks + R"(},"sound":{"radius":140},"rhythm":)" + rj + R"(,"n":)" + std::to_string(rep) + "}}";
+                    auto t0 = std::chrono::steady_clock::now(); fs_engine_upsert(e, f.c_str()); auto t1 = std::chrono::steady_clock::now(); fs_piece_rhythm_config(pc, h, rj.c_str()); auto t2 = std::chrono::steady_clock::now();
+                    if (rep >= 5) { ue.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count()); rc.push_back(std::chrono::duration<double, std::milli>(t2 - t1).count()); }
+                }
+                fs_engine_destroy(e); fs_destroy(pc);
+                {   /* where it goes: the parse alone, the rhythm's dump alone (probe) */
+                    const std::string f = R"({"type":"Feature","geometry":{"type":"Point","coordinates":[29.02,41.0]},"properties":{"id":"m1","kind":"point","name":"M","has_audio":true,"storage_path":"m1.webm","audio_mode":"melody","audio":{"duration_s":4,"peaks":)"
+                        + peaks + R"(},"sound":{"radius":140},"rhythm":)" + rj + "}}";
+                    std::vector<double> pa, du;
+                    for (int rep = 0; rep < 55; rep++) {
+                        auto t0 = std::chrono::steady_clock::now(); Json j = Json::parse(f.c_str()); auto t1 = std::chrono::steady_clock::now();
+                        std::string d = json_dump(j.get("properties")->get("rhythm")); auto t2 = std::chrono::steady_clock::now();
+                        if (rep == 0) assert(d == dump_ref(j.get("properties")->get("rhythm")) && json_dump(&j) == dump_ref(&j));   /* the same text as before */
+                        if (rep >= 5) { pa.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count()); du.push_back(std::chrono::duration<double, std::milli>(t2 - t1).count()); }
+                    }
+                    std::sort(pa.begin(), pa.end()); std::sort(du.begin(), du.end());
+                    std::printf("    probe: feature parse median %.3f ms, rhythm dump median %.3f ms (%zu bytes)\n", pa[25], du[25], f.size());
+                }
+                std::sort(ue.begin(), ue.end()); std::sort(rc.begin(), rc.end());
+                std::printf("seq 1b edit on the audio thread, %s melody (rhythm %zu bytes): upsert median %.3f worst %.3f ms + rhythm read median %.3f worst %.3f ms\n",
+                            v ? "v8.0" : "form", rj.size(), ue[25], ue.back(), rc[25], rc.back());
+                /* the worklet's patch-read rule (<= 1 ms warm, as seqread): before seq 1b a form melody's edit cost 1.05 ms here (0.82 + 0.23) */
+                if (!v) { std::printf("RESULT seqedit ms=%.3f %s\n", ue[25] + rc[25], ue[25] + rc[25] <= 0.6 ? "ok" : "OVER"); assert(ue[25] + rc[25] <= 1.0); }
+            }
+            {   /* json_dump writes what the old dump wrote, for the values that differ in formatting */
+                const Json t = Json::parse(R"({"a":[0,-0,1,-3,0.1,1e15,999999999999999,-999999999999999,1e20,-2.5e-7,123456789.5,4294967296],"s":"q\"b\\s","n":null,"t":true,"f":false,"e":{},"z":[]})");
+                assert(json_dump(&t) == dump_ref(&t) && json_dump(nullptr) == "{}");
+                for (const char *tok : { "0", "-0", "7", "-123", "999999999999999", "-999999999999999", "1234567890123456", "12345678901234567890", "5.5", "1e3", "0x10", "007" }) {   /* the parse's integer path: strtod's value, bit for bit */
+                    const std::string a = std::string("[") + tok + "]", o = std::string("{\"k\":") + tok + "}";
+                    const double want = std::strtod(tok, nullptr), g1 = Json::parse(a.c_str()).at(0)->num, g2 = Json::parse(o.c_str()).n("k", 1e9);
+                    assert(std::memcmp(&want, &g1, 8) == 0 && std::memcmp(&want, &g2, 8) == 0);
+                }
+                std::printf("seq 1b json: json_dump's text = the old dump's; the parse's integer path = strtod's values\n");
+            }
+        }
+        for (int sl = 0; sl < 2; sl++) for (int e = 0; e < 4; e++) {
+            const std::string SL = SLS[sl], E = ENV[e];
+            const std::string NEW = R"({"melody":{"vary":0.5,)" + E + "," + SL + R"(,"len":64,"steps":)" + pat(64, 0, true) + R"(,"pats":[{"len":48,"steps":)" + pat(48, 1, true)
+                + R"(},{"len":32,"steps":)" + pat(32, 2, true) + R"(}],"chain":[["repeat",0],["augment",0],["rotate",5],["seq",2],["diminish",0],["invert",0],["retro",0],["seq",-3]],"cadence":"auto","breath":2},"form":)" + FORM + "}";
+            const std::string OLD = R"({"melody":{"vary":0.5,)" + E + "," + SL + R"(,"steps":)" + pat(16, 0, false) + "}}";
+            Out a, b; render2(NEW, OLD, a, b);
+            std::printf("seq 1b clicks %s slices, env %d:\n", sl ? "noise+sine" : "sine", e);
+            const Stat n = scan(a, true, "new"), o = scan(b, false, "old");
+            for (int k = 0; k < 2; k++) { const Stat &s = k ? o : n;
+                std::printf("  %s: smooth (block d2 / local peak; a 220-880 Hz sine <= 0.014, a cut ~0.1-2) %.4f at %.3f s\n", k ? "old" : "new", s.smooth, s.smooth_t);
+                std::printf("  %s: %d notes, peak %.4f, blocks over ceiling %d, block click worst %.2f at %.3f s (%d > 4), d2 max %.5f, onset click worst %.2f, note-end click worst %.2f, cost p99.9 %.3f max %.3f over1.5 %d\n",
+                            k ? "old" : "new", s.notes, s.peak, s.over, s.worst, s.worst_t, s.n4, s.d2max, s.onset_worst, s.end_worst, s.p999, s.mx, s.o15); }
+            /* the form path no worse than the old: no sharper sample-to-sample step for its level (a cut note would read ~0.1-2 on the
+               sine slices), no louder peak, nothing at the ceiling. The ratio-to-the-500-ms-before metrics are not gated: the form's
+               rests, breaks and breath put silence before notes, which the old path never has, so a note after silence reads huge */
+            assert(n.smooth <= o.smooth * 1.05 + 1e-3 && n.peak <= o.peak * 1.1 && n.over == 0);
+        }
+    }
 }
 int main(int argc, char **argv) {
     if (argc > 1 && !std::strcmp(argv[1], "seq")) { test_seq(); std::printf("core ok (seq only)\n"); return 0; }
