@@ -109,16 +109,32 @@ registerProcessor("fieldscape-core", FieldscapeCore);
    Int16Array interleaved }. Out: { type: "need", bytes } (lines "S slot id path" / "R handle slot
    id path") and { type: "state", bytes } (JSON) - raw UTF-8, since this scope has neither
    TextEncoder nor TextDecoder. */
+/* Light mode (fs_engine_light): a machine that keeps running late steps the engine down - 1 light, 2 lighter - and says so
+   ({ type: "light", level }). Slow blocks are the core's own count (fs_engine_stats; Date.now()-coarse here, so a block is
+   counted slow when it read 3 ms or more: it took over 2 ms of its 2.67). A step needs LIGHT_SHARE of the blocks in the last
+   LIGHT_WINDOW s slow: a GC pause or a page load makes a few slow blocks, an overloaded machine (a 2017 MacBook Air on a heavy
+   route) a third or more. Not counted: the first LIGHT_GRACE s after the engine starts, a route starts, or features, an edit
+   or a recording arrive (a cold patch read costs 2-6 ms), nor the LIGHT_SETTLE s after a step. It never steps back up;
+   a reload starts at 0. */
+const LIGHT_WINDOW = 2, LIGHT_SHARE = 0.1, LIGHT_GRACE = 3, LIGHT_SETTLE = 1;
 class FieldscapeEngine extends AudioWorkletProcessor {
   constructor(opts) {
     super();
     let mem;
+    /* tests only (processorOptions.testSlowMs, from window.__fa.testSlowMs): each block runs this many ms longer, inside the
+       core's own timing - the wait follows the block's first clock read, which is fs_engine_process's start */
+    const burnMs = +opts.processorOptions.testSlowMs || 0;
     const inst = new WebAssembly.Instance(new WebAssembly.Module(opts.processorOptions.wasm), {
       env: new Proxy({}, { get: () => () => 0 }),
       wasi_snapshot_preview1: new Proxy({
-        clock_time_get: (id, prec, ptr) => { new BigInt64Array(mem.buffer, ptr, 1)[0] = BigInt(Date.now()) * 1000000n; return 0; }
+        clock_time_get: (id, prec, ptr) => {
+          new BigInt64Array(mem.buffer, ptr, 1)[0] = BigInt(Date.now()) * 1000000n;
+          if (this.burn) { this.burn = false; const end = Date.now() + burnMs; while (Date.now() < end) { /* a slow machine */ } }
+          return 0;
+        }
       }, { get: (t, k) => t[k] || (() => 0) })
     });
+    this.burnMs = burnMs; this.burn = false;
     const x = this.x = inst.exports;
     mem = x.memory;
     if (x._initialize) { x._initialize(); }
@@ -131,9 +147,14 @@ class FieldscapeEngine extends AudioWorkletProcessor {
     this.statsP = x.fs_engine_stats ? x.malloc(32) : 0;
     this.fxP = x.fs_engine_fx_live ? x.malloc(4 * 32) : 0;     /* the route's master FX live values (core/modfx.hpp Live) */
     this.formP = x.fs_engine_form ? x.malloc(16) : 0;           /* seq 1: the watched point's form position (order index, bar in section, pass, step) */
+    this.light = 0; this.lightOn = !!(x.fs_engine_light && this.statsP);
+    this.lwin = new Uint8Array(Math.round(LIGHT_WINDOW * sampleRate / 128)); this.lw = 0; this.ln = 0;   /* slow (1) or not, a block each */
+    this.lneed = Math.ceil(LIGHT_SHARE * this.lwin.length); this.lgrace = 0; this.graceFor(LIGHT_GRACE);
+    this.lslow = 0; this.lmax = 0; this.lroute = -1;   /* the core's slow count last read; the slowest block since the page last asked */
     this.port.onmessage = (ev) => {
       const m = ev.data;
       try {
+        if (m.type === "features" || m.type === "upsert" || m.type === "source") { this.graceFor(LIGHT_GRACE); }
         if (m.type === "features" || m.type === "places") {
           const p = this.bytes(m.bytes);
           (m.type === "features" ? x.fs_engine_features : x.fs_engine_places)(this.e, p);
@@ -173,7 +194,8 @@ class FieldscapeEngine extends AudioWorkletProcessor {
                                                              128-frame block at 48 kHz lasts 2.67 */
           x.fs_engine_stats(this.e, this.statsP);
           const v = new DataView(x.memory.buffer, this.statsP, 32), slow = v.getInt32(4, true);
-          this.port.postMessage({ type: "stats", slow, underruns: slow, maxMs: v.getFloat32(8, true) });
+          const maxMs = Math.max(v.getFloat32(8, true), this.lmax); this.lmax = 0;   /* light mode's reads reset the core's slowest too */
+          this.port.postMessage({ type: "stats", slow, underruns: slow, maxMs, light: this.light });
         } else if (m.type === "watch" && x.fs_engine_watch) {
           const id = this.bytes(Uint8Array.from((m.id || "") + "", (ch) => ch.charCodeAt(0)));
           x.fs_engine_watch(this.e, id); x.free(id); this.watching = !!m.id;
@@ -211,8 +233,10 @@ class FieldscapeEngine extends AudioWorkletProcessor {
     let form = null;
     if (this.formP && this.watching && x.fs_engine_form(this.e, this.formP) === 1) { form = new Float32Array(4); form.set(new Float32Array(x.memory.buffer, this.formP, 4)); }
     const tr = [m.buffer]; if (roles) { tr.push(roles.buffer); } if (point) { tr.push(point.buffer); } if (fx) { tr.push(fx.buffer); } if (form) { tr.push(form.buffer); }
+    const route = x.fs_engine_route(this.e);
+    if (route !== this.lroute) { if (route >= 0) { this.graceFor(LIGHT_GRACE); } this.lroute = route; }   /* a route starts: its cold reads */
     this.port.postMessage({ type: "live", n, clock: v.getFloat64(0, true), root: v.getInt32(8, true), shown: v.getInt32(12, true),
-      route: x.fs_engine_route(this.e), chord: { step, count: v.getInt32(16, true), label: this.cstr(this.label) }, morphs: m, roles, point, fx, form }, tr);
+      route, chord: { step, count: v.getInt32(16, true), label: this.cstr(this.label) }, morphs: m, roles, point, fx, form }, tr);
   }
   bytes(u8) {      /* a NUL-terminated copy in wasm memory; free it after the call */
     const p = this.x.malloc(u8.length + 1);
@@ -225,9 +249,28 @@ class FieldscapeEngine extends AudioWorkletProcessor {
     let e = p; while (b[e]) { e++; }
     return b.slice(p, e);
   }
+  graceFor(s) { this.lgrace = Math.max(this.lgrace, Math.round(s * sampleRate / 128)); this.lwin.fill(0); this.ln = 0; }
+  /* a block's verdict into the window; a step when enough of it ran late (a few integer ops a block, no allocation) */
+  watchLight() {
+    const x = this.x;
+    x.fs_engine_stats(this.e, this.statsP);
+    if (!this.lstat || this.lstat.buffer !== x.memory.buffer) { this.lstat = new Int32Array(x.memory.buffer, this.statsP, 3); this.lstatF = new Float32Array(x.memory.buffer, this.statsP, 3); }
+    const slow = this.lstat[1], s = slow > this.lslow ? 1 : 0;
+    this.lslow = slow; if (this.lstatF[2] > this.lmax) { this.lmax = this.lstatF[2]; }
+    if (this.lgrace > 0) { this.lgrace--; return; }
+    this.ln += s - this.lwin[this.lw]; this.lwin[this.lw] = s; this.lw = this.lw + 1 === this.lwin.length ? 0 : this.lw + 1;
+    if (this.ln >= this.lneed) {
+      this.light++; x.fs_engine_light(this.e, this.light);
+      this.port.postMessage({ type: "light", level: this.light });
+      this.graceFor(LIGHT_SETTLE);
+    }
+  }
   process(inputs, outputs) {
     const x = this.x, out = outputs[0], n = out[0].length;
+    this.burn = this.burnMs > 0;
     x.fs_engine_process(this.e, n);      /* the core times it (fs_engine_stats) */
+    this.burn = false;
+    if (this.lightOn && this.light < 2) { this.watchLight(); }
     for (let c = 0; c < out.length; c++) {
       out[c].set(new Float32Array(x.memory.buffer, x.fs_engine_out(this.e, Math.min(c, 1)), n));
     }

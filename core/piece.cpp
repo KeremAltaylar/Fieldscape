@@ -733,6 +733,7 @@ struct Inbox {
     double clock = 0; int root = 0;   /* the piece's seconds and the chord root's pc, for the cells */
     int chord_n = -1; float chord_notes[5] = { 0 }, chord_root_midi = 0;   /* the chord's notes, for the stretch's tune and layers */
     mfx::Live fx = {}; double tempo = 0;   /* the master FX's live values; the playing route's tempo (0: none) */
+    int light = 0;                    /* fs_piece_light: the level asked for */
 };
 
 /* chordRoot / chordQuality of a patch's step */
@@ -1230,6 +1231,23 @@ struct Piece : Device {
     Ctl synth_level;
     Ctl route_solo;                   /* 0 while a rhythm point is soloed: the route's synths and zones rest */
     int solo = -1;
+    /* light mode (fs_piece_light), for a machine that cannot keep up - 0 as set, bit for bit. Measured on the heavy routes
+       (metal x3 strum/strum/swells + the master FX): metal's 12 oscillators a voice are half the cost, the master ~12 %, the
+       layers' chorus ~4 %. 1: the master FX glide out (30 ms) and stop; metal plays 3 partial pairs, not 6 (glided, the same
+       power). 2: also a chord takes fewer voices of a role's pool (metal its own one, others 3) - the ones over the cap ring
+       out, none is cut - and the layers' chorus glides out. Each level cuts p99.9 by more than a third */
+    int light = 0;
+    static const int LIGHT_MAX = 2;
+    static int light_pool(int level, int type) {   /* a role's pool voices beside its own at this level */
+        static const int CAP[LIGHT_MAX + 1][2] = { { Role::NPOOL, 2 }, { Role::NPOOL, 2 }, { 2, 0 } };   /* other types, metal */
+        return std::min(Role::pool_n(type), CAP[level][type == METAL]);
+    }
+    static unsigned light_fx(int level) {             /* the master modules stopped at this level */
+        static const unsigned OFF[LIGHT_MAX + 1] = { 0, (1u << mfx::NMOD) - 1, (1u << mfx::NMOD) - 1 };
+        return OFF[level];
+    }
+    static bool light_warp(int level) { static const bool W[LIGHT_MAX + 1] = { false, false, true }; return W[level]; }   /* the layers' chorus glides out */
+    static bool light_slim(int level) { static const bool W[LIGHT_MAX + 1] = { false, true, true }; return W[level]; }   /* Synth::slim (metal: 3 partials) */
     float route_gate = 1;             /* fs_piece_route_gate: muted, or soloed away, or "points only" */
     struct OneShot { SimpleSynth s; NoiseSynth ns; bool noise = false; double free_at = 0; } shots[6];
     Rhythm rh[FS_MAX_VOICES];
@@ -2316,7 +2334,7 @@ struct Piece : Device {
     /* C1: a chord's next note's voice - the role's instrument or one of its pool, in turn; busy until the note has rung out */
     Synth *chord_voice(Role &r, double end) {
         Synth *s = r.sy(); if (!s || is_sampler(r.cur)) return s;
-        const int j = (int)(r.deal++ % (Role::pool_n(r.cur) + 1)) - 1;
+        const int j = (int)(r.deal++ % (light_pool(light, r.cur) + 1)) - 1;
         if (j < 0 || !r.synced[r.cur][j]) return s;
         Synth *p = r.pool[r.cur][j].get(); const Envelope *e = p->amp();
         r.busy[r.cur][j] = std::max(r.busy[r.cur][j], end + (e ? e->release : 4) + 0.1);
@@ -2923,6 +2941,10 @@ struct Piece : Device {
             for (int h = 0; h < FS_MAX_VOICES; h++) if (rh[h].used && !rh[h].dying) rh[h].gain.p.linearRampTo(rhythm_level(rh[h], h), 0.35, now);
         }
         if (in.gate_set) { in.gate_set = false; route_gate = in.gate_v; route_solo.p.linearRampTo(solo >= 0 ? 0 : route_gate, 0.35, now); }
+        if (in.light != light) {
+            light = in.light; master.light(light_fx(light));
+            if (light_warp(light)) for (Layer *l : { &pad, &sectL, &v3L }) l->warp.fade_out(0.03);
+        }
         for (int h = 0; h < FS_MAX_VOICES; h++) {
             auto &op = in.r[h]; Rhythm &R = rh[h];
             if (op.op == 1) {
@@ -3205,6 +3227,7 @@ struct Piece : Device {
         float bL[SUB] = {}, bR[SUB] = {}, tL[SUB] = {}, tR[SUB] = {};
         auto run_role = [&](Role &r, float *L, float *R) {
             for (int k = 0; k < NSYNTH; k++) if ((k == r.cur || r.until[k] > t0) && r.inst[k]) {
+                if (light_slim(light)) { r.inst[k]->slim(); for (int j = 0; j < Role::NPOOL; j++) if (r.pool[k][j]) r.pool[k][j]->slim(); }
                 r.inst[k]->render(L, R, n, t0);
                 for (int j = 0; j < Role::NPOOL; j++) if (r.busy[k][j] > t0) {   /* C1: idle, or under -80 dB, not run */
                     const Envelope *e = r.pool[k][j]->amp();
@@ -3678,6 +3701,11 @@ void fs_piece_route_gate(fs_device *d, float g) {
     Piece *p = P(d); if (!p) return;
     std::lock_guard<std::mutex> lk(p->mu); sweep(p);
     p->in.gate_set = true; p->in.gate_v = g > 0 ? 1.0f : 0.0f;
+}
+void fs_piece_light(fs_device *d, int level) {
+    Piece *p = P(d); if (!p) return;
+    std::lock_guard<std::mutex> lk(p->mu);
+    p->in.light = std::max(p->in.light, std::min(level, Piece::LIGHT_MAX));   /* it only rises: what glided out stays out */
 }
 void fs_piece_solo(fs_device *d, int h) {
     Piece *p = P(d); if (!p) return;

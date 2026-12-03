@@ -67,6 +67,7 @@ struct Synth {
     double last_f = 0;
     /* composition 4's glides: a one-voice synth's continuous pitch (attack sets it, render reads it per sample), else none */
     virtual Param *glide_param() { return nullptr; }
+    virtual void slim() {}            /* light mode: a cheaper sound from now on, glided (metal: half its partials) */
     virtual bool sounding(double t) { Envelope *v = amp(); return v && v->sig.value(t) > 1e-3; }
     static void fade_env(Envelope &e, double t, double dur) { e.sig.setRampPoint(t); e.sig.setTargetAtTime(0, t, dur / 4); }
     virtual void fade(double t, double dur) { if (Envelope *v = amp()) fade_env(*v, t, dur); }
@@ -333,6 +334,10 @@ struct MetalSynth : Synth {
     Param freq;
     Biquad hp[2];
     double harmonicity = 5.1, modulationIndex = 32, resonance = 4000, octaves = 1.5;
+    /* light mode: the upper three partials glide out over 30 ms (sg 1 -> 0) while the rest rise by sqrt 2 (the same power),
+       then only three pairs run */
+    int np = 6; float sg = 1, sstep = 0;
+    void slim() override { if (sstep == 0) sstep = (float)(1 / (0.03 * sr)); }
     void init(double s) override {
         Synth::init(s);
         for (int i = 0; i < 6; i++) { car[i].w = &basic_wave(SQUARE); mod[i].w = &basic_wave(SQUARE); }
@@ -357,11 +362,20 @@ struct MetalSynth : Synth {
         for (int i = 0; i < n; i++) {
             double t = t0 + i / sr, f = freq.render(t);
             float e = (float)env.sig.render(t), sum = 0;
-            if (f != lf) { lf = f; for (int k = 0; k < 6; k++) mt[k] = mod[k].w->table(f * R_[k] * harmonicity, sr); }
-            for (int k = 0; k < 6; k++) {
+            if (f != lf) { lf = f; for (int k = 0; k < np; k++) mt[k] = mod[k].w->table(f * R_[k] * harmonicity, sr); }
+            if (sstep == 0) for (int k = 0; k < 6; k++) {
                 double fk = f * R_[k];
                 float m = mod[k].tick(mt[k], fk * harmonicity, sr);
                 sum += car[k].tick(fk + fk * modulationIndex * m, sr);
+            } else {
+                float hi = 0;
+                for (int k = 0; k < np; k++) {
+                    double fk = f * R_[k];
+                    float m = mod[k].tick(mt[k], fk * harmonicity, sr), c = car[k].tick(fk + fk * modulationIndex * m, sr);
+                    if (k < 3) sum += c; else hi += c;
+                }
+                if (np > 3) { sg = sg > sstep ? sg - sstep : 0; if (sg == 0) np = 3; }
+                sum = (sum * (1 + 0.41421356f * (1 - sg)) + hi * sg);
             }
             float y = hp[0].run(0, sum) * e * vol;
             L[i] += y; R[i] += y;

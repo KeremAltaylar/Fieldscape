@@ -418,6 +418,7 @@ struct Engine {
     int ch_seen = 0;
     bool mix_mod[NMOD] = {};                         /* a slot aims at this module's mix: it runs (silent) at mix 0, keeping
                                                         its state, so an LFO through 0 does not wipe its tail every cycle */
+    unsigned light_off = 0;                          /* light mode (fs_piece_light): these modules' mixes glide to 0 (30 ms) and stop */
 
     Engine() { cfg_defaults(cfg); base = cfg; std::memcpy(sm, cfg.v, sizeof sm); }
     void init(double rate) {
@@ -457,6 +458,9 @@ struct Engine {
         if (ph) *ph = (float)(t - std::floor(t));
         return wave(l.shape, t, 0.0025 * tempo / (60 * d), seed + 0x9E3779B9u * (uint32_t)(i + 1));
     }
+    /* light mode: bit m set - module m's mix glides to 0 over 30 ms (the Ramp: no click), then it is skipped like any
+       module at mix 0. 0: as set, bit for bit */
+    void light(unsigned off) { light_off = off; resolve(); }
     void clock(double b, double pos) { bpm = b; beats = pos; if (b > 0) tempo = b; }   /* bpm 0 holds the transport (the tests' LFO freeze) */
     /* The caller bumps `serial` on every chord change: Comb glides (80 ms) only on a new serial; new notes under the
        same serial jump the combs. */
@@ -520,9 +524,9 @@ private:
         for (int i = 0; i < NPARAM; i++)
             if (hit >> i & 1) { off[i] = std::fmin(1.0f, std::fmax(0.0f, norm_of(PARAMS[i], base.v[i]) + off[i])); cfg.v[i] = value_of(PARAMS[i], off[i]); }
         for (int s = 0; s < 8; s++) slot_v[s] = valid(base.mods[s]) ? off[base.mods[s].dst] : 0;
-        for (int m = 0; m < NMOD; m++) mix[m].tgt = cfg.v[mix_row(m)];
+        for (int m = 0; m < NMOD; m++) mix[m].tgt = light_off >> m & 1 ? 0.0f : cfg.v[mix_row(m)];
     }
-    bool on(int m) const { return !mix[m].off() || mix_mod[m]; }   /* runs this block (a modulated mix runs at 0, silent) */
+    bool on(int m) const { return !mix[m].off() || (mix_mod[m] && !(light_off >> m & 1)); }   /* runs this block (a modulated mix runs at 0, silent) */
     bool all_off() const { for (int m = 0; m < NMOD; m++) if (on(m)) return false; return true; }
     void block(const float *rawL, const float *rawR, float *wetL, float *wetR, int n) {
         /* The input's peak; a NaN or inf in it is 0 to the engine (finite input: unchanged, read in place). Plain

@@ -135,6 +135,12 @@
     return btn(st.sound ? "Stop" : st.starting ? "…" : "Sound", { id: "ls-sound", "aria-label": st.sound ? "Stop the sound" : "Play the sound" },
                function () { L.sound(); });
   }
+  /* light mode (core-worklet.js): the engine simplified itself on a machine that ran behind - after Sound (which never moves), panel or bar */
+  function lightChip(st) {
+    if (!st.light) { return null; }
+    return h("span", { class: "ls-chip ls-light", text: "LIGHT MODE",
+                       title: "This computer is running behind, so some effects are simplified. Phones and newer computers play the full sound." });
+  }
   function gpsChip(st) {
     if (!st.gps.on) { return chip("BY HAND"); }
     if (st.gps.acc === null) { return null; }
@@ -153,7 +159,7 @@
       h("span", { class: "ls-level" }, [fill])]);
   }
   function renderWalk(st) {
-    var kids = [h("div", { class: "ls-head" }, [h("h2", { class: "ls-title", text: st.place || "Fieldscape" }), soundButton(st), gpsChip(st)])];
+    var kids = [h("div", { class: "ls-head" }, [h("h2", { class: "ls-title", text: st.place || "Fieldscape" }), soundButton(st), gpsChip(st), lightChip(st)])];
     if (setter && L.mode() === "point") { kids.push(note([ink("Tap the map to place a point."), " Its card opens, to name it and give it a sound."])); }
     if (setter && L.mode() === "route") {
       var nv = L.draftCount();
@@ -198,7 +204,7 @@
     var chord = chordText(st), solo = L.listening(), sp = solo && L.point(solo);
     return [h("button", { type: "button", class: "ls-bartext", "aria-label": "Show the panel", on: { click: function () { folded = false; render(); } } }, [
               h("span", { class: "ls-title", text: sp ? "Listening to " + sp.name : st.place || "Fieldscape" }),
-              chord ? h("span", { class: "ls-note", text: chord }) : null]), soundButton(st)];
+              chord ? h("span", { class: "ls-note", text: chord }) : null]), soundButton(st), lightChip(st)];
   }
 
   /* ---- Places: search, parks with what they hold, routes ---- */

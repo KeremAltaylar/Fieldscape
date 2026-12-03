@@ -416,12 +416,27 @@ struct Chorus {
     double sr = 48000, phase = 0, freq = 1.5, delay_s = 0.0035;
     float depth = 0.7, depth_prev = 0.7;
     Ctl wet;
+    float lg = 1, lstep = 0;          /* light mode (fade_out): the chorus's share glides to 0, then it is not run */
     void init(double s, double f, double delay_ms, double d, double w) {
         sr = s; freq = f; delay_s = delay_ms / 1000; depth = depth_prev = (float)d;
         for (auto &x : dl) x.init((int)(sr * 0.05));
         wet.init(w);
     }
+    void fade_out(double sec) { if (lstep == 0) lstep = (float)(1 / (sec * sr)); }   /* for good: no way back up */
     void process(float *L, float *R, int n, double t_end) {
+        if (lstep != 0) {             /* light: chorus x lg + dry x (1 - lg), 32 frames at a time */
+            if (lg <= 0) return;
+            for (int o = 0; o < n; o += 32) {
+                const int m = n - o < 32 ? n - o : 32; float dL[32], dR[32];
+                std::memcpy(dL, L + o, sizeof(float) * m); std::memcpy(dR, R + o, sizeof(float) * m);
+                const float ls = lstep; lstep = 0; run(L + o, R + o, m, t_end); lstep = ls;
+                for (int i = 0; i < m; i++) { lg = lg > ls ? lg - ls : 0; L[o + i] = dL[i] + (L[o + i] - dL[i]) * lg; R[o + i] = dR[i] + (R[o + i] - dR[i]) * lg; }
+            }
+            return;
+        }
+        run(L, R, n, t_end);
+    }
+    void run(float *L, float *R, int n, double t_end) {
         wet.block(t_end);
         for (int i = 0; i < n; i++) {
             float dp = depth_prev + (depth - depth_prev) * (i + 1) / n;

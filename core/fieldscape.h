@@ -176,6 +176,10 @@ void fs_piece_rhythm_config(fs_device *d, int handle, const char *rhythm_json); 
 /* the morph cells: 7 doubles a cell (shape, voice, dest, seed, value, per second, phase) into out, at most max;
    the piece's clock, the chord root pc, and whether the patch shows them on load. -1: no route playing */
 int fs_piece_morphs(fs_device *d, double *out, int max, double *clock, int *root, int *shown);
+/* light mode, for a machine that cannot keep up (the web steps it up from the engine's slow blocks): 0 as set (the
+   default), 1 light, 2 lighter - fewer voices for a chord (ringing ones ring out), master FX modules glide out (30 ms).
+   Real-time safe, no allocation; never stored in a route */
+void fs_piece_light(fs_device *d, int level);
 void fs_piece_route_gate(fs_device *d, float g);   /* the route's synths and zones on (1) or resting (0), ramped 350 ms */
 void fs_piece_solo(fs_device *d, int handle);   /* Listen on a rhythm point: it alone, the route and other points resting (-1: all) */
 int fs_piece_chord_notes(fs_device *d, float *notes5, float *root);   /* the chord playing, MIDI, root first; -1 none */
@@ -293,6 +297,7 @@ void fs_engine_solo(fs_engine *e, const char *id);
 void fs_engine_mixer(fs_engine *e, const char *mute, const char *solo);
 /* What plays: 0 routes and points, 1 routes only (with their sections and zones), 2 points only. */
 void fs_engine_playback(fs_engine *e, int mode);
+void fs_engine_light(fs_engine *e, int level);   /* fs_piece_light on the engine's piece */
 /* Sample harmony 3c: a role's recording and its analysis for the engine's route sound (lab mode). role 0 voice,
    1 second voice, 2 third voice; the page sends the walker's route's samples when that route changes. */
 void fs_engine_role_source(fs_engine *e, int role, int channels, long long frames, const float *const *pcm);

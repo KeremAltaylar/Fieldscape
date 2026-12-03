@@ -523,6 +523,7 @@ static std::vector<std::string> lines(const char *s) {
 }
 void fs_engine_mixer(fs_engine *e, const char *mute, const char *solo) { e->mute_ids = lines(mute); e->solo_ids = lines(solo); }
 void fs_engine_playback(fs_engine *e, int mode) { e->playback = mode >= 0 && mode <= 2 ? mode : 0; }
+void fs_engine_light(fs_engine *e, int level) { fs_piece_light(e->piece, level); }
 void fs_engine_role_source(fs_engine *e, int role, int channels, long long frames, const float *const *pcm) { fs_piece_role_source(e->piece, role, channels, frames, pcm); }
 void fs_engine_role_analysis(fs_engine *e, int role, const char *json) { fs_piece_role_analysis(e->piece, role, json); }
 int fs_engine_roles(fs_engine *e, float *out, int max_notes) { return fs_piece_roles(e->piece, out, max_notes); }

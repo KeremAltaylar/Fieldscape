@@ -1166,7 +1166,92 @@ static void test_seq() {
         }
     }
 }
+/* Light mode (seq 1b, .superpowers/sdd/2026-12-01-sequencer-form/light-mode-brief.md), alone with: node core_test.js light.
+   The heavy routes of the -O2 table: metal x3 strum / strum / swells with the master FX typical, or all nine */
+static const uint64_t LIGHT_KEPT_TYP = 18058120839597833089ULL, LIGHT_KEPT_FULL = 1418868025064657008ULL, LIGHT_KEPT_SIMPLE = 13174386733425836593ULL;   /* recorded on e14351e, before light mode */
+static void test_light() {
+    const float SR = 48000; const int B = 128;
+    static const char *RT = R"({"version":17,"tempo":96,"key":50,"prog":[{"r":0,"q":"m7"},{"r":5,"q":"maj7"},{"r":7,"q":"7"},{"r":0,"q":"m9"}],%s,"zones":{"on":false},"bed":{"on":false},%s})";
+    static const char *COMP2 = R"("comp":{"voice":{"style":"strum","rate":"8n","tones":[0,1,2,3,4],"spread":20},"sect":{"style":"strum","rate":"8n","tones":[0,1,2,3,4],"spread":20},"v3":{"style":"swells","rate":"2n","tones":[0,1,2,3,4]}})";
+    static const char *MET = R"("voice":{"on":true,"synth":"metal"},"sect":{"on":true,"synth":"metal"},"v3":{"on":true,"synth":"metal"})";
+    /* the voice cap alone: a triangle (no slim), no chorus (warp 0: its glide is exact), no drive, no master */
+    static const char *SIM = R"("voice":{"on":true,"synth":"simple","warp":0,"drive":0},"sect":{"on":true,"synth":"simple","warp":0,"drive":0},"v3":{"on":true,"synth":"simple","warp":0,"drive":0})";
+    static const char *TYP = R"(,"mfx":{"ret":1,"phase":{"mix":1},"comb":{"mix":1},"cloud":{"mix":1},"echo":{"mix":1},"space":{"mix":1},"mods":[{"src":"lfo1","dst":"comb.hz","amt":0.2},{"src":"env","dst":"cloud.dens","amt":0.3}]})";
+    static const char *FULL = R"(,"mfx":{"ret":1,"shift":{"mix":1,"hz":30,"fb":0.3},"swarm":{"mix":1,"zero":1},"phase":{"mix":1,"stages":12},"comb":{"mix":1},"vowel":{"mix":1},"cloud":{"mix":1,"dens":40,"size":500,"spray":0.5},"tape":{"mix":1,"drive":0.5},"echo":{"mix":1,"shift":5,"wobble":0.5,"tone":0.3},"space":{"mix":1},"mods":[{"src":"lfo1","dst":"shift.hz","amt":0.1},{"src":"lfo2","dst":"phase.hz","amt":0.3},{"src":"lfo3","dst":"comb.hz","amt":0.2},{"src":"lfo4","dst":"vowel.pos","amt":0.5},{"src":"env","dst":"cloud.pitch","amt":0.2},{"src":"chord","dst":"tape.tone","amt":0.3},{"src":"lfo1","dst":"echo.tone","amt":0.3},{"src":"lfo1","dst":"space.size","amt":0.3}]})";
+    auto make = [&](const char *voices, const char *more, int &r, unsigned *seed) {
+        char buf[8192]; std::snprintf(buf, sizeof buf, RT, voices, (std::string(COMP2) + more).c_str());
+        fs_device *pc = fs_create("piece"); fs_prepare(pc, SR, B); fs_piece_test_hooks(pc, fixed_draw, seed, nullptr, nullptr);
+        r = fs_piece_add_route(pc, buf); return pc;
+    };
+    /* `secs` stereo interleaved, walked 0 -> 1 over 60 s; sw: (seconds, level) - fs_piece_light at that block */
+    auto render = [&](const char *voices, const char *more, double secs, std::vector<std::pair<double, int>> sw = {}) {
+        unsigned seed = 11; int r; fs_device *pc = make(voices, more, r, &seed);
+        const int blocks = (int)(secs * SR / B); std::vector<float> o; o.reserve((size_t)blocks * B * 2);
+        for (int b = 0; b < blocks; b++) {
+            for (auto &w : sw) if (b == (int)(w.first * SR / B)) fs_piece_light(pc, w.second);
+            fs_piece_walk(pc, r, b / (60 * SR / B), 0); fs_process(pc, B);
+            const float *l = fs_out(pc, 0), *rr = fs_out(pc, 1); for (int i = 0; i < B; i++) { o.push_back(l[i]); o.push_back(rr[i]); }
+        }
+        fs_destroy(pc); return o;
+    };
+    /* 1: level 0 is today's sound, bit for bit - by default and when set to 0 */
+    const auto typ = render(MET, TYP, 12), full = render(MET, FULL, 12), sim = render(SIM, "", 12), typ0 = render(MET, TYP, 12, { { 2, 0 } });
+    std::printf("light level 0: hashes typ %llu full %llu simple %llu (kept %llu %llu %llu); set to 0 identical %d\n", (unsigned long long)hash_f(typ),
+                (unsigned long long)hash_f(full), (unsigned long long)hash_f(sim), (unsigned long long)LIGHT_KEPT_TYP, (unsigned long long)LIGHT_KEPT_FULL,
+                (unsigned long long)LIGHT_KEPT_SIMPLE, (int)(typ == typ0));
+    assert(hash_f(typ) == LIGHT_KEPT_TYP && hash_f(full) == LIGHT_KEPT_FULL && hash_f(sim) == LIGHT_KEPT_SIMPLE && typ == typ0);
+
+    /* 2: the steps are click-free: 0 -> 1 at 6 s and 1 -> 2 at 9 s, and 0 -> 2 at once (the FX tests' metric and limit; the
+       window runs past the first echo repeat, 0.6 s, as theirs); level 0's own reading at the same moments beside it */
+    for (int v = 0; v < 2; v++) {
+        const char *M = v ? FULL : TYP; const auto &ref = v ? full : typ;
+        const auto st = render(MET, M, 12, { { 6, 1 }, { 9, 2 } }), jump = render(MET, M, 12, { { 6, 2 } });
+        const double c1 = click_at(st, 6, SR), c2 = click_at(st, 9, SR), c3 = click_at(jump, 6, SR), r1 = click_at(ref, 6, SR), r2 = click_at(ref, 9, SR);
+        std::printf("light clicks, metal x3 + master %s: 0->1 %.2f, 1->2 %.2f, 0->2 %.2f (level 0 at 6 s %.2f, 9 s %.2f; limit 4)\n", v ? "all nine" : "typical", c1, c2, c3, r1, r2);
+        assert(st != ref && c1 <= 4 && c2 <= 4 && c3 <= 4);
+    }
+    {   /* 3: the voice cap cuts no note - a voice over the cap rings out: from the switch on, the steepest sample-to-sample bend
+           (second difference) is no steeper than level 0's (a cut triangle steps by its level; its own corners bend ~1e-3) */
+        const auto sw = render(SIM, "", 12, { { 6, 2 } });
+        auto bend = [&](const std::vector<float> &o) { double m = 0; for (size_t n = (size_t)(6 * SR) * 2; n + 4 < o.size(); n++) m = std::fmax(m, std::fabs((double)o[n + 4] - 2.0 * o[n + 2] + o[n])); return m; };
+        size_t d = 0; while (d < sw.size() && sw[d] == sim[d]) d++;
+        std::printf("light voice cap (simple x3 strum, level 2 at 6 s): first change at %.3f s; steepest bend after %.5f, level 0 %.5f; click %.2f\n",
+                    d / 2.0 / SR, bend(sw), bend(sim), click_at(sw, 6, SR));
+        assert(d >= (size_t)(6 * SR) * 2 && d < sw.size() && bend(sw) <= bend(sim) * 1.1 && click_at(sw, 6, SR) <= 4);
+    }
+    {   /* 4: it only rises (no way back up within a session) */
+        const auto a = render(MET, TYP, 8, { { 2, 2 } }), b = render(MET, TYP, 8, { { 2, 2 }, { 4, 0 }, { 5, 1 } });
+        std::printf("light only rises: 2 then 0 and 1 the same as 2 alone %d\n", (int)(a == b)); assert(a == b);
+    }
+    {   /* 5: each level cuts p99.9 of the per-block cost by >= 30 % against the one before (interleaved block by block, median of 3) */
+        double rat[2][2][3];
+        for (int run = 0; run < 3; run++) {
+            fs_device *pc[2][3]; int r[2][3]; unsigned sd[2][3]; std::vector<double> ms[2][3];
+            for (int v = 0; v < 2; v++) for (int l = 0; l < 3; l++) { sd[v][l] = 11; pc[v][l] = make(MET, v ? FULL : TYP, r[v][l], &sd[v][l]); fs_piece_light(pc[v][l], l); }
+            const int NB = (int)(20 * SR / B);
+            for (int k = 0; k < NB; k++) for (int j = 0; j < 6; j++) {
+                const int q = (k + j) % 6, v = q / 3, l = q % 3;
+                fs_piece_walk(pc[v][l], r[v][l], k / 11250.0 - std::floor(k / 11250.0), 0);
+                auto t0 = std::chrono::steady_clock::now(); fs_process(pc[v][l], B);
+                if (k >= 375) ms[v][l].push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            }
+            for (int v = 0; v < 2; v++) {
+                double p[3], mean[3];
+                for (int l = 0; l < 3; l++) { fs_destroy(pc[v][l]); auto s = ms[v][l]; std::sort(s.begin(), s.end()); p[l] = s[(size_t)(s.size() * 0.999)]; mean[l] = 0; for (double m : s) mean[l] += m / s.size(); }
+                rat[v][0][run] = p[1] / p[0]; rat[v][1][run] = p[2] / p[1];
+                std::printf("light cost run %d, metal x3 + master %s: mean %.4f / %.4f / %.4f, p99.9 %.3f / %.3f / %.3f ms (levels 0 / 1 / 2)\n", run + 1, v ? "all nine" : "typical",
+                            mean[0], mean[1], mean[2], p[0], p[1], p[2]);
+            }
+        }
+        for (int v = 0; v < 2; v++) for (int s = 0; s < 2; s++) {
+            double *x = rat[v][s]; std::sort(x, x + 3);
+            std::printf("light cost, master %s: level %d / level %d p99.9 median %.2f (limit 0.70)\n", v ? "all nine" : "typical", s + 1, s, x[1]);
+            assert(x[1] <= 0.70);
+        }
+    }
+}
 int main(int argc, char **argv) {
+    if (argc > 1 && !std::strcmp(argv[1], "light")) { test_light(); std::printf("core ok (light only)\n"); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "seq")) { test_seq(); std::printf("core ok (seq only)\n"); return 0; }
     if (argc > 1 && !std::strcmp(argv[1], "fx")) { test_fx(); std::printf("core ok (fx only)\n"); return 0; }
     const float SR = 48000;
@@ -4173,6 +4258,7 @@ int main(int argc, char **argv) {
     }
     test_fx();
     test_seq();
+    test_light();
     std::printf("core ok\n");
     return 0;
 }

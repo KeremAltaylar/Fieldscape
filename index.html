@@ -9109,7 +9109,7 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
     ]).then(function (res) {
       if (!wantSound) { core.on = false; return; }
       var node = new AudioWorkletNode(ctx, "fieldscape-engine",
-        { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { wasm: res[0] } });
+        { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { wasm: res[0], testSlowMs: window.__fa.testSlowMs || 0 } });   /* tests only: a slow machine */
       var gain = ctx.createGain();
       gain.gain.value = 0;
       node.connect(gain).connect(ctx.destination);
@@ -9174,6 +9174,7 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
     if (changed) { coreMove(); }
   }
   window.__fa.coreSync = coreSync;
+  window.__fa.coreStats = coreStats;   /* tests: the engine's slow blocks so far (web_light) */
 
   /* 6a: point pitch tracks are files beside their recordings (K4). A listener downloads one; a setter's page makes it once,
      when follow is set on a recording without one. */
@@ -9474,6 +9475,10 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
       var ps = core.ctx && core.ctx.playbackStats, un = ps && typeof ps.underrunEvents === "number" ? ps.underrunEvents : null;
       window.__fa.audioStats = { slow: m.slow, maxMs: m.maxMs, underruns: un };
       var cb = core.onStats; core.onStats = null; if (cb) { cb(m); }
+    } else if (m.type === "light") {     /* light mode: the engine stepped down on its own (core-worklet.js); for this page's life -
+                                            web/listener.js shows it beside Sound */
+      core.light = m.level; window.__fa.light = m.level;
+      fsListen._changed();
     } else if (m.type === "error") {
       console.error("core engine: " + m.message);
     }
@@ -15543,7 +15548,7 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
         return { signedIn: setter.signedIn, place: park ? park.properties.name : null,
                  sound: sounding, starting: !sounding && wantSound,
                  gps: { on: gps.on, held: gps.held, acc: gps.acc === undefined ? null : gps.acc },
-                 core: (core && core.state) || null, live: (core && core.on && core.live) || null,
+                 core: (core && core.state) || null, live: (core && core.on && core.live) || null, light: (core && core.light) || 0,
                  rows: n.rows, nearest: n.nearest, anyPoints: n.any };
       },
       /* the page's own Sound button: the same path, the same in-flight state */
