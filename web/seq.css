@@ -27,7 +27,7 @@
 #rp-body .seq-chip.play { border-color: color-mix(in oklch, var(--accent) 60%, transparent); background: color-mix(in oklch, var(--accent) 14%, var(--panel)); }
 #rp-body .seq-chip:focus-visible { outline: 2px solid var(--lamp); outline-offset: 1px; }
 #rp-body .seq-chip.add { flex: 0 0 1.6rem; padding: 0; display: grid; place-items: center; background: transparent; border-style: dashed; color: var(--dim); font: 400 var(--t-sm) var(--font-mono); }
-#rp-body .seq-head { position: absolute; top: 22px; bottom: 1px; width: 2px; margin-left: -1px; background: var(--lamp); border-radius: 1px;
+#rp-body .seq-head { position: absolute; left: 0; top: 22px; bottom: 1px; width: 2px; margin-left: -1px; background: var(--lamp); border-radius: 1px;
   box-shadow: 0 0 6px color-mix(in oklch, var(--lamp) 50%, transparent); pointer-events: none; }
 #rp-body .seq-head.preview { background: transparent; border-left: 2px dotted var(--dim); box-shadow: none; }
 #rp-body .seq-offmsg { flex: 1; min-width: 0; display: flex; align-items: center; height: 38px; padding: 0 var(--s-3); border: 1px dashed var(--hairline); border-radius: 2px;

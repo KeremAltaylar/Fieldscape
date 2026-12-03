@@ -100,7 +100,7 @@
      Returns { el, tick (the playhead; call it every frame), reopen (the section open before a re-render) }. */
   function formStrip(container, o) {
     var st = o.state || {}, form = o.get(), c = M.formOf(form), on = c.on;
-    var root = el("div", "seq-strip"), chips = [], track = null, head = null, prev = null, last = null, lastT = 0;
+    var root = el("div", "seq-strip"), chips = [], track = null, head = null, prev = null, last = null, lastT = 0, shown = null, anim = null;   /* shown: the position last drawn */
     var pw = btn("seq-power", "Form"); pw.dataset.fk = "form-power";
     pw.setAttribute("aria-pressed", String(on));
     pw.title = on ? "Form: the sections play in order. Off: one section, endless" : "Form off: one section, endless. On: the sections play in order";
@@ -217,20 +217,28 @@
         var b = (now - t0) / barMs, p = M.formAt(form, Math.floor(b));
         idx = p.idx; barIn = p.bar_in; frac = b - Math.floor(b); last = null;
       }
-      chips.forEach(function (ch, i) {
-        if (ch.classList.contains("play") !== (i === idx)) { ch.classList.toggle("play", i === idx); }
-        [].forEach.call(ch.querySelectorAll(".bars i"), function (t, k) {
+      /* seq 1b (Kerem heard clicks on a 2017 MacBook Air, Safari): the DOM is touched only when the bar or the clock changes -
+         every frame did a querySelectorAll per chip and moved the head by `left` (a layout a frame). The head glides through
+         its bar as a Web Animation of transform, which the compositor runs. */
+      var key = idx + ":" + barIn + ":" + !lv + ":" + !!(o.sound && o.sound());
+      if (key === shown) { return; }
+      shown = key;
+      var ch = chips[idx], n = ch ? +ch.style.getPropertyValue("--bars") || 1 : 1, x0 = ch ? ch.offsetLeft + 6 : 0, w = ch ? ch.offsetWidth - 12 : 0;   /* read before any write */
+      chips.forEach(function (c, i) {
+        if (c.classList.contains("play") !== (i === idx)) { c.classList.toggle("play", i === idx); }
+        [].forEach.call(c.querySelectorAll(".bars i"), function (t, k) {
           var cl = i < idx || (i === idx && k < barIn) ? "done" : i === idx && k === barIn ? "now" : "";
           if (t.className !== cl) { t.className = cl; }
         });
       });
-      var ch = chips[idx];
       if (ch) {
-        var n = +ch.style.getPropertyValue("--bars") || 1;
-        head.style.left = (ch.offsetLeft + 6 + (ch.offsetWidth - 12) * Math.min(1, (barIn + frac) / n)) + "px";
+        var at = function (q) { return "translateX(" + (x0 + w * Math.min(1, q / n)) + "px)"; };
+        if (anim) { anim.cancel(); }
+        head.style.transform = at(barIn + frac);
+        if (head.animate) { anim = head.animate([{ transform: at(barIn + frac) }, { transform: at(lv ? barIn + 0.95 : barIn + 1) }], { duration: Math.max(1, barMs * ((lv ? 0.95 : 1) - frac)), easing: "linear", fill: "forwards" }); }
       }
-      head.classList.toggle("preview", !lv);
-      prev.hidden = !!lv;
+      if (head.classList.contains("preview") !== !lv) { head.classList.toggle("preview", !lv); }
+      if (prev.hidden !== !!lv) { prev.hidden = !!lv; }
       var say = o.sound && o.sound() ? "preview — out of hearing" : "preview — press Sound";
       if (prev.textContent !== say) { prev.textContent = say; prev.title = "The strip runs on a preview clock at the route's tempo until the point is heard"; }
     }

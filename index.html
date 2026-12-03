@@ -6207,9 +6207,9 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
       else { fn(melStepW(m, i)); commitR(); }
     };
     var cellAt = function (d, i) { return grid.querySelector('.mc[data-d="' + d + '"][data-i="' + i + '"]'); };
-    var drawGrid, openPop, nowCol = -2;
+    var drawGrid, openPop, nowCol = -2, nowKey = null;
     drawGrid = function () {
-      P = melPat(m, tab); nowCol = -2;
+      P = melPat(m, tab); nowCol = -2; nowKey = null;
       grid.textContent = "";
       var label = function (t) { var k = document.createElement("span"); k.className = "mk"; k.textContent = t; grid.appendChild(k); };
       for (var d = 4; d >= 0; d--) {
@@ -6425,7 +6425,9 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
       melTickFn = function () {
         if (!grid.isConnected) { return; }
         if (strip) { strip.tick(); }
-        var lv = live(), at = -1;
+        var lv = live(), at = -1, k = lv ? lv[0] + ":" + lv[3] : "";
+        if (k === nowKey) { return; }   /* seq 1b: parse the form only when the engine's step moved, not every frame */
+        nowKey = k;
         if (lv && lv[3] >= 0) {
           var c = FsSeqModel.formOf(r.form), sx = c.order[lv[0]], pt = sx === undefined ? -1 : c.sec[sx].pat;
           for (var q = 1; pt === FsSeqModel.PAT_PREV && q <= c.n; q++) { var y = c.order[(lv[0] + c.n - q) % c.n]; if (y !== 3) { pt = c.sec[y].pat; } }   /* F: the section before */

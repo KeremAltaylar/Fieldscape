@@ -191,6 +191,13 @@ try {
   }
   console.log("lit chip vs core.form[0]", JSON.stringify(live));
   check("with sound on, the lit chip and core.form[0] agree over 3 bars (and it moved)", live.every((x) => x[1] !== null && x[0] === x[1] && !x[2]) && new Set(live.map((x) => x[1])).size > 1, live);
+  /* seq 1b (clicks on a 2017 MacBook Air): the strip touches the DOM only when the position moves - over 2 s (under one
+     bar at 72 bpm, at most one bar change and a few steps) a handful of mutations, not one a frame; the head still glides */
+  const mut = JSON.parse(await ev(`new Promise(function (ok) { var n = 0, h = document.querySelector('#rp-body .seq-head'), x0 = h.getBoundingClientRect().left;
+    var mo = new MutationObserver(function (l) { n += l.length; }); mo.observe(document.querySelector('#rp-body .seq-strip'), { attributes: true, childList: true, subtree: true, characterData: true });
+    setTimeout(function () { mo.disconnect(); ok(JSON.stringify([n, Math.abs(h.getBoundingClientRect().left - x0)])); }, 2000); })`));
+  console.log("strip mutations in 2 s, head moved px", JSON.stringify(mut));
+  check("the strip is quiet between positions (<= 12 mutations in 2 s, was one a frame) and the head glides", mut[0] <= 12 && mut[1] > 0, mut);
   /* keyboard */
   await ev("document.querySelector('#rp-body .seq-chip').focus(), 0");
   await key("ArrowRight", "ArrowRight", 39);
