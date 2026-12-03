@@ -1603,6 +1603,87 @@ static void test_light() {
             assert(x[1] <= 0.70);
         }
     }
+    {   /* 6 (seq 2, P2.T4b): hit points. hits4 is test_seq's seqcost case - four hit points, every voice ratchet 1 rN 4 at 16n, stretch
+           0.5 on low and mid, mutate, groove, accent, a 16-token form - beside the fm/fm/am arpeggio route. Light levels 1 and 2 skip
+           a hit's crush, drive and delay while each is at 0 (the same sound: x * 1 + y * 0) */
+        auto hit_pt = [](int k, const char *low) {   /* low: more keys on the low voice */
+            const std::string P[4] = { std::to_string(5 + k % 3), std::to_string(7 - k % 2), std::to_string(9 + k % 4), std::to_string(3 + k) };
+            std::string o = R"("voices":{)"; const char *NM[4] = { "low", "mid", "high", "rand" };
+            for (int v = 0; v < 4; v++) o += std::string(v ? "," : "") + "\"" + NM[v] + R"(":{"pulses":)" + P[v] + (v < 2 ? R"(,"stretch":0.5)" : "") + R"(,"ratchet":1,"rN":4)" + (v ? "" : low) + "}";
+            return R"({"steps":16,"div":"16n","idiom":0.4,"mutate":1,"groove":{"t":"swing16","amt":0.6},"accent":{"len":5,"pulses":2,"rot":1,"db":4},)" + o + "}" +
+                R"(,"form":{"on":true,"seed":)" + std::to_string(7 + k) + R"(,"fill":4,"vary":0.5,"order":"A B A' X F A B A' X F A B' C X F A","sections":{"A":{"bars":4},"B":{"bars":4},"C":{"bars":2},"F":{"bars":1},"X":{"bars":2}}}})"; };
+        static const char *SILENT = R"("voice":{"on":false},"sect":{"on":false},"v3":{"on":false})";
+        static const char *FMV = R"("voice":{"on":true,"synth":"fm"},"sect":{"on":true,"synth":"fm"},"v3":{"on":true,"synth":"am"})";
+        static const char *C1 = R"("comp":{"voice":{"style":"arpeggio","rate":"16n"},"sect":{"style":"strum","rate":"8n","tones":[0,1,2,3,4],"spread":20},"v3":{"style":"swells","rate":"2n","tones":[0,1,2,3,4]}})";
+        auto hmake = [&](const char *voices, const std::vector<std::string> &pts, int &r, unsigned *seed, std::vector<int> &hs) {
+            char buf[8192]; std::snprintf(buf, sizeof buf, RT, voices, C1);
+            fs_device *pc = fs_create("piece"); fs_prepare(pc, SR, B); fs_piece_test_hooks(pc, fixed_draw, seed, nullptr, nullptr);
+            r = fs_piece_add_route(pc, buf);
+            for (auto &j : pts) {   /* four 1 s decaying tones, low / mid / high / rand (as seqcost's) */
+                const int h = fs_piece_rhythm_add(pc, j.c_str(), 0); hs.push_back(h); const double hz[4] = { 220, 330, 440, 660 }; const int n = (int)SR;
+                for (int v = 0; v < 4; v++) { short *q = fs_alloc_i16(n); for (int i = 0; i < n; i++) q[i] = (short)(16000 * std::exp(-4.0 * i / n) * std::sin(6.283185307179586 * hz[v] * i / SR)); fs_piece_rhythm_source(pc, h, v, 1, n, q); }
+                fs_piece_rhythm_gain(pc, h, 1);
+            }
+            return pc; };
+        /* the points alone (the route gated off, as "points only": light also changes the route's sound), `secs` stereo; sw: (seconds, level);
+           at cfg_s the first point's config becomes cfg */
+        auto hrender = [&](const std::vector<std::string> &pts, double secs, std::vector<std::pair<double, int>> sw, double cfg_s = -1, const std::string &cfg = "") {
+            unsigned seed = 3; int r; std::vector<int> hs; fs_device *pc = hmake(SILENT, pts, r, &seed, hs); fs_piece_route_gate(pc, 0);
+            std::vector<float> o; o.reserve((size_t)(secs * SR) * 2 + 2 * B);
+            for (int b = 0; b < (int)(secs * SR / B); b++) {
+                for (auto &w : sw) if (b == (int)(w.first * SR / B)) fs_piece_light(pc, w.second);
+                if (b == (int)(cfg_s * SR / B)) fs_piece_rhythm_config(pc, hs[0], cfg.c_str());
+                fs_piece_walk(pc, r, b / (60 * SR / B), 0); fs_process(pc, B);
+                const float *l = fs_out(pc, 0), *rr = fs_out(pc, 1); for (int i = 0; i < B; i++) { o.push_back(l[i]); o.push_back(rr[i]); }
+            }
+            fs_destroy(pc); return o; };
+        /* 6a: the points sound as at level 0 at every level (a value-equal render: a skip adds no change but a zero's sign), and the
+           switches do not click while stretch tails and ratchet repeats ring - one point with crush and delay on its low voice (those
+           stay), one with every effect at 0 (skipped) */
+        const std::vector<std::string> two = { hit_pt(0, R"(,"crush":0.3,"delayWet":0.4,"delayFb":0.3)"), hit_pt(1, "") };
+        const auto h0 = hrender(two, 12, {}), hs12 = hrender(two, 12, { { 6, 1 }, { 9, 2 } }), hj = hrender(two, 12, { { 6, 2 } });
+        const double c1 = click_at(hs12, 6, SR), c2 = click_at(hs12, 9, SR), c3 = click_at(hj, 6, SR), r1 = click_at(h0, 6, SR), r2 = click_at(h0, 9, SR);
+        double pk = 0; for (float v : h0) pk = std::fmax(pk, std::fabs(v));
+        auto dif = [&](const std::vector<float> &o) { double m = 0; for (size_t n = 0; n < o.size(); n++) m = std::fmax(m, std::fabs((double)o[n] - h0[n])); return m; };
+        std::printf("light hit points: levels 0 -> 1 -> 2 sound as level 0 %d (most apart %.3g), 0 -> 2 %d (%.3g; peak %.3f); clicks 0->1 %.2f, 1->2 %.2f, 0->2 %.2f (level 0 at 6 s %.2f, 9 s %.2f; limit 4)\n",
+                    (int)(hs12 == h0), dif(hs12), (int)(hj == h0), dif(hj), pk, c1, c2, c3, r1, r2);
+        assert(pk > 0.05 && hs12 == h0 && hj == h0 && c1 <= 4 && c2 <= 4 && c3 <= 4);
+        /* 6b: a delay that rested comes back - the point's low voice gets delay wet 0.4 at 6 s, at level 1 (from 2 s): heard and no
+           click (its line starts empty, where level 0's holds the hits before 6 s: printed beside) */
+        {
+            const std::vector<std::string> one = { hit_pt(1, "") };
+            const std::string wet = hit_pt(1, R"(,"delayWet":0.4,"delayFb":0.3)");
+            const auto a = hrender(one, 10, { { 2, 1 } }), b = hrender(one, 10, { { 2, 1 } }, 6, wet), z = hrender(one, 10, {}, 6, wet);
+            double d = 0, dz = 0; for (size_t n = (size_t)(6 * SR) * 2; n < b.size(); n++) { d = std::fmax(d, std::fabs((double)b[n] - a[n])); dz = std::fmax(dz, std::fabs((double)b[n] - z[n])); }
+            const double cb = click_at(b, 6, SR), cz = click_at(z, 6, SR);
+            std::printf("light hit delay back at level 1: change after 6 s %.4f (heard), against level 0 %.4f; click %.2f (level 0 %.2f; limit 4)\n", d, dz, cb, cz);
+            assert(d > 0.01 && cb <= 4);
+        }
+        /* 6c: cost - hits4 at levels 0 / 1 / 2, interleaved block by block, 20 s, median of 3. Level 1 cuts p99.9 by >= 15 %, level 2
+           by >= 5 % more; the 2017 MacBook Air (~x4.5 this PC's Node -O1) is printed against its 2.67 ms block */
+        double rat[2][3], pl[3][3];
+        for (int run = 0; run < 3; run++) {
+            fs_device *pc[3]; int r[3]; unsigned sd[3]; std::vector<double> ms[3];
+            std::vector<std::string> pts; for (int k = 0; k < 4; k++) pts.push_back(hit_pt(k, ""));
+            for (int l = 0; l < 3; l++) { sd[l] = 3; std::vector<int> hs; pc[l] = hmake(FMV, pts, r[l], &sd[l], hs); fs_piece_light(pc[l], l); }
+            const int NB = (int)(20 * SR / B);
+            for (int k = 0; k < NB; k++) for (int j = 0; j < 3; j++) {
+                const int l = (k + j) % 3;
+                fs_piece_walk(pc[l], r[l], k / 11250.0 - std::floor(k / 11250.0), 0);
+                auto t0 = std::chrono::steady_clock::now(); fs_process(pc[l], B);
+                if (k >= 375) ms[l].push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            }
+            double p[3], mean[3];
+            for (int l = 0; l < 3; l++) { fs_destroy(pc[l]); auto s = ms[l]; std::sort(s.begin(), s.end()); p[l] = s[(size_t)(s.size() * 0.999)]; mean[l] = 0; for (double m : s) mean[l] += m / s.size(); pl[l][run] = p[l]; }
+            rat[0][run] = p[1] / p[0]; rat[1][run] = p[2] / p[1];
+            std::printf("light cost run %d, hits4: mean %.4f / %.4f / %.4f, p99.9 %.3f / %.3f / %.3f ms (levels 0 / 1 / 2)\n", run + 1, mean[0], mean[1], mean[2], p[0], p[1], p[2]);
+        }
+        for (auto &x : rat) std::sort(x, x + 3);
+        for (auto &x : pl) std::sort(x, x + 3);
+        for (int l = 0; l < 3; l++) std::printf("RESULT lightcost case=hits4 level=%d p999=%.3f air=%.2f block=2.67 %s\n", l, pl[l][1], pl[l][1] * 4.5, pl[l][1] * 4.5 < 2.67 ? "ok" : "over");
+        std::printf("light cost, hits4: level 1 / level 0 p99.9 median %.2f (limit 0.85), level 2 / level 1 %.2f (limit 0.95); level 2 x 4.5 = %.2f ms (Air block 2.67)\n", rat[0][1], rat[1][1], pl[2][1] * 4.5);
+        assert(rat[0][1] <= 0.85 && rat[1][1] <= 0.95);
+    }
 }
 int main(int argc, char **argv) {
     if (argc > 1 && !std::strcmp(argv[1], "light")) { test_light(); std::printf("core ok (light only)\n"); return 0; }
