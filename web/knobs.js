@@ -34,6 +34,7 @@
     k.setAttribute("role", "slider");
     k.setAttribute("aria-label", name);
     if (input.dataset.k) { k.dataset.k = input.dataset.k; }
+    if (input.dataset.fk) { k.dataset.fk = input.dataset.fk; }   /* a re-render gives the knob its focus back */
     if (input.dataset.def !== undefined) { k.dataset.def = input.dataset.def; }
     var g = svg("svg", { viewBox: "0 0 36 36", "aria-hidden": "true" });
     var track = svg("path", { class: "knob-track", d: arc(-SWEEP / 2, SWEEP / 2) });

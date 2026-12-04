@@ -2888,12 +2888,12 @@ struct Piece : Device {
         const int si = r.has_sentence ? (int)((bar / std::max(1, r.sentence_bars)) % 4) : 0;
         for (int s = 0; s < 4; s++) {
             const HitCfg &c = r.v[s]; HitSlot &h = R.hit[s];
-            if (!h.src.data) continue;
+            if (!h.src.data) { R.mut[s] = 0; R.mk[s] = -1; continue; }   /* silent: no mutation to read (fs_piece_hits) */
             const int len = c.len ? c.len : steps, at = (int)(n % len); const long long loop = n / len;
             const Combo cb = si ? r.sentence[s][si] : Combo{ c.pulses, c.rotate };   /* sentence 0: the hit as written (as the old path's first bars) */
             const bool mh = s == 1 || s == 2;
             const int pulses = (int)std::max(0L, std::min((long)len, std::lround(cb.pulses * dens * (mh && p.fill ? 2 : 1))));
-            if (pulses <= 0) continue;
+            if (pulses <= 0) { R.mut[s] = 0; R.mk[s] = -1; continue; }
             int rot = cb.rotate % len;
             if (p.prime) rot += (int)std::lround(F.vary * len / 4.0) * (form::draw(F.seed, p.sec, form::L_PRIME, 16 + s) < 0.5 ? -1 : 1);
             bool on = euclid_at(pulses, len, rot, at);

@@ -98,7 +98,7 @@
 
   /* The form strip. o: { kind: "melody"|"rhythm"|"grains", get, set(fn(form), quiet), live() -> [order index, bar in section,
      pass, step] | null, sound() -> bool, tempo() -> bpm, state: {} kept by the panel across its re-renders, offText,
-     pulses() -> [[hit name, pulses]] (rhythm: what a section's density makes of them) }.
+     pulses() -> [[hit name, pulses, its cycle]] (rhythm: what a section's density makes of them) }.
      Returns { el, tick (the playhead; call it every frame), reopen (the section open before a re-render) }. */
   function formStrip(container, o) {
     var st = o.state || {}, form = o.get(), c = M.formOf(form), on = c.on;
@@ -109,6 +109,9 @@
     pw.addEventListener("click", function () { o.set(function (f) { f.on = !on; }); });
     root.appendChild(pw);
     var toks = M.parseOrder(form && form.order).slice(0, c.n);
+    function chipTitle(before, name, sec) {
+      return (before ? "Fill: plays the section before it" : name + ": " + sec.bars + " bars") + (o.kind === "rhythm" ? " · density ×" + dens(sec.density) : "") + " · Enter opens · Delete removes";
+    }
     if (!on) {
       root.appendChild(el("div", "seq-offmsg", o.offText || "Form off — one section, endless"));
     } else {
@@ -119,7 +122,7 @@
         var b = btn("seq-chip" + (s === 3 ? " f" : s === 4 ? " x" : "") + (o.kind === "rhythm" ? " dn" : ""));
         b.dataset.i = i; b.dataset.fk = "chip:" + i; b.style.setProperty("--bars", sec.bars);
         b.setAttribute("aria-label", name + ", " + sec.bars + (sec.bars === 1 ? " bar" : " bars") + (before ? ", plays the section before it" : ""));
-        b.title = (before ? "Fill: plays the section before it" : name + ": " + sec.bars + " bars") + (o.kind === "rhythm" ? " · density ×" + dens(sec.density) : "") + " · Enter opens · Delete removes";
+        b.title = chipTitle(before, name, sec);
         var l = el("span", "l"); l.appendChild(el("b", "", name)); l.appendChild(el("em", "", before ? "↺ before" : String(sec.bars)));
         var ticks = el("span", "bars"); for (var k = 0; k < sec.bars; k++) { ticks.appendChild(el("i")); }
         b.appendChild(l); b.appendChild(ticks);
@@ -170,6 +173,7 @@
       return f.sections[L];
     }
     function secPop(anchor, i) {
+      c.sec[LET.indexOf(toks[i][0])] = M.formOf(o.get()).sec[LET.indexOf(toks[i][0])];   /* fix round 1: as stored now (a quiet density write rebuilds nothing) */
       var t = toks[i], s = LET.indexOf(t[0]), L = t[0], sec = c.sec[s], prime = t.length > 1, name = L + (prime ? "′" : ""), start = 0;
       for (var j = 0; j < i; j++) { start += c.sec[LET.indexOf(toks[j][0])].bars; }
       openPop(anchor, root, function (p) {
@@ -209,10 +213,15 @@
           var sayD = function (d) {
             var ps = o.pulses ? o.pulses() : [];
             say.textContent = "Every " + name + " plays each hit's pulses × " + dens(d) + (ps.length ? ", rounded: " + ps.map(function (x) {
-              return x[0] + " " + x[1] + " → " + Math.max(0, Math.round(x[1] * d)); }).join(", ") : "") + ".";
+              return x[0] + " " + x[1] + " → " + Math.max(0, Math.min(x[2] || 64, Math.round(x[1] * d))); }).join(", ") : "") + ".";
           };
           di.addEventListener("input", function () {
-            var d = +di.value; dvv.textContent = "×" + d.toFixed(2); sayD(d); anchor.querySelector(".dens").style.setProperty("--d", d);
+            var d = +di.value; dvv.textContent = "×" + d.toFixed(2); sayD(d); sec.density = d;
+            chips.forEach(function (ch, j) {   /* every chip of this letter: its bar and its title */
+              if (toks[j][0] !== L) { return; }
+              ch.querySelector(".dens").style.setProperty("--d", d);
+              ch.title = chipTitle(LET.indexOf(L) === 3 && sec.pat === M.PAT_PREV, toks[j][0] + (toks[j].length > 1 ? "′" : ""), sec);
+            });
             o.set(function (f) { sect(f, L).density = d; }, true);
           });
           dk.appendChild(di); dk.appendChild(dvv); row("density", dk); p.appendChild(say); sayD(sec.density);

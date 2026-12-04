@@ -148,8 +148,8 @@
 #rp-body .hitcard.desk .hithead em { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #rp-body .hitcard.desk .hitview { flex: none; letter-spacing: 0; }
 #rp-body .hitcard.desk .hitview button { padding: 4px 5px; }
-#rp-body .pprow select[data-k=groove] { grid-column: 2 / 4; }   /* the template's name whole, as the mock
-#rp-body .hitcard.desk .pprow { height: 26px; }
+#rp-body .pprow select[data-k=groove] { grid-column: 2 / 4; }   /* the template's name whole, as the mock */
+#rp-body .hitcard.desk .pprow { height: 24px; }   /* the knob's height: one row height either view */
 #rp-body .hitcard .pprow.hitseg .seq-seg { grid-column: 2; }
 /* the drawing: cells past a hit's own cycle dimmed; the step playing lit; a cell mutate flipped this loop ringed in the lamp
    (filled: a hit added, empty: one taken away) */

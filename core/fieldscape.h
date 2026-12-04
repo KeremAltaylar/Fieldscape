@@ -208,7 +208,8 @@ int fs_piece_roles(fs_device *d, float *out, int max_notes);
 /* 8a: a rhythm point (handle) - its level (dB, ~0.1 s) and its recent grains: out[0] level, out[1] count, then (age s, place, length)
    per grain, places and lengths as fractions of the recording, newest first, at most max. -1 for no such point. */
 int fs_piece_point(fs_device *d, int handle, float *out, int max);
-/* seq 1: a grid point's place in its form: out4 = order index, bar in section, pass, step playing (-1: none now - between steps, in the breath, a rest section). 1 a grid point, 0 not, -1 no such handle. */
+/* seq 1: a grid point's place in its form: out4 = order index, bar in section, pass, step playing (Melody: -1 none now - between steps, in the breath, a rest section;
+   seq 2, hits: the step count since the section's start, held between steps). 1 a grid point, 0 not, -1 no such handle. */
 int fs_piece_form(fs_device *d, int handle, float *out4);
 /* seq 2: a grid hits point's four hits: out16[s*4] = hit s's own step (n mod its cycle; -1 none), out16[s*4+1..3] = this loop's
    mutation mask (bits 0-21, 22-43, 44-63, each a float). 1 a grid hits point, 0 not, -1 no such handle. */

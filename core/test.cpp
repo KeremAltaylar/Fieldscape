@@ -1173,6 +1173,24 @@ static void test_seq() {
                     reads, bad, masked, fs_piece_hits(pc, g, x), fs_piece_hits(pc, 99, x));
         assert(reads > 20 && bad == 0 && masked > 0 && fs_piece_hits(pc, g, x) == 0 && fs_piece_hits(pc, 99, x) == -1 && fs_piece_form(pc, g, fp) == 0);
         fs_destroy(pc); }
+    {   /* fix round 1 (I4): a hit silent in a section (density 0 -> 0 pulses) reads no mutation there, not the last section's */
+        const double SR = 48000, SIX = 60.0 / 90 / 4, BAR = 16 * SIX; const int B = 128; const double PI2 = 2 * 3.141592653589793;
+        fs_device *pc = fs_create("piece"); fs_prepare(pc, (float)SR, B); unsigned seed = 11; fs_piece_test_hooks(pc, fixed_draw, &seed, nullptr, nullptr);
+        const int r = fs_piece_add_route(pc, "{\"version\":17,\"key\":50,\"tempo\":90,\"prog\":[{\"r\":0,\"q\":\"m7\"}],\"voice\":{\"on\":false},\"sect\":{\"on\":false},\"v3\":{\"on\":false},\"bed\":{\"on\":false},\"zones\":{\"on\":false},\"rfx\":{\"drive\":0,\"delayWet\":0,\"revWet\":0,\"cutoff\":20000}}");
+        const int h = fs_piece_rhythm_add(pc, R"({"steps":16,"mutate":1,"voices":{"low":{"pulses":5,"len":4},"mid":{"pulses":0},"high":{"pulses":0},"rand":{"pulses":0}},"form":{"on":true,"order":"A C","sections":{"A":{"bars":2},"C":{"bars":2,"density":0}}}})", 0);
+        const int n = (int)(0.3 * SR); short *q = fs_alloc_i16(n); for (int i = 0; i < n; i++) q[i] = (short)(12000 * std::exp(-9.0 * i / n) * std::sin(PI2 * 220.0 * i / SR));
+        fs_piece_rhythm_source(pc, h, 0, 1, n, q); fs_piece_rhythm_gain(pc, h, 1);
+        int inA = 0, inC = 0, staleC = 0; float o[16];
+        for (int blk = 0; blk * B / SR < 4 * BAR; blk++) {
+            fs_piece_walk(pc, r, 0.3, 0); fs_process(pc, B); const double t = blk * B / SR;
+            if (fs_piece_hits(pc, h, o) != 1) continue;
+            const bool m = o[1] != 0 || o[2] != 0 || o[3] != 0;
+            if (t > 0.5 * BAR && t < 2 * BAR) inA += m;
+            if (t > 2 * BAR + SIX && t < 4 * BAR) { inC++; staleC += m; }
+        }
+        std::printf("seq hits live: a hit silent in C (density 0) - %d reads in A with a mask, %d of %d reads in C still show one (want 0)\n", inA, staleC, inC);
+        assert(inA > 0 && inC > 20 && staleC == 0);
+        fs_destroy(pc); }
     {   /* seq 1b (Kerem on v8.1: "clicks and clips"): a rich form point against an old point of like density, same envelope and
            slices, rendered block by block side by side (timing on a loaded PC lifts both). Per render: peak, blocks over the
            mix's ceiling (0.8913, where its limiter acts), the second-difference click scan per 128-block against the 500 ms

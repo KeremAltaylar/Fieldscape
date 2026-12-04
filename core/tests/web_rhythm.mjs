@@ -80,7 +80,7 @@ try {
   await byText("#rp-body button", "Generate a pattern"); await sleep(400);
   await byText("#rp-body button", "Randomize effects"); await sleep(400);
   const r1 = await R();
-  check("A-2: Generate a pattern and Randomize effects write no form and no new key", newKeys(r1).length === 0 && JSON.stringify(r1.voices.low.pulses) !== undefined, newKeys(r1));
+  check("A-2: Generate a pattern and Randomize effects write no form and no new key", newKeys(r1).length === 0, newKeys(r1));
 
   /* the card: pattern | effects, one height (C-8: a toggle, not a scrollbar) */
   const hasToggle = await click(card("low") + " .hithead .seq-seg button", 1); await sleep(500);
@@ -95,6 +95,14 @@ try {
      "today's height" is held as: one height both ways (within 2 px), never taller than today's */
   check("the card is one height both ways (within 2 px) and no taller than today's", Math.abs(h1 - h0) <= 2 && Math.abs(h2 - h0) <= 2 && Math.max(h0, h1, h2) <= CARD_TODAY + 2, [h0, h1, h2, CARD_TODAY]);
   check("A-2: the toggle writes nothing", newKeys(await R()).length === 0, newKeys(await R()));
+
+  /* fix round 1 (I3): the cycle knob keeps the keyboard focus across its re-render - two ArrowDowns step 64 -> 62 */
+  const key = async (k, code, vk) => { for (const type of ["keyDown", "keyUp"]) await s.send("Input.dispatchKeyEvent", { type, key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }); await sleep(300); };
+  await ev(`document.querySelector('#rp-body .knob[data-fk="len:low"]').focus(), 0`);
+  await key("ArrowDown", "ArrowDown", 40); await key("ArrowDown", "ArrowDown", 40);
+  const kb = [((await R()).voices.low || {}).len, await ev("(function(){ var a = document.activeElement; return a && a.classList.contains('knob') ? a.dataset.fk : a ? a.tagName : null; })()")];
+  check("keyboard: two ArrowDowns on low's cycle knob step it to 62, the focus stays on its knob", kb[0] === 62 && kb[1] === "len:low", kb);
+  await put(card("low") + " input[data-k=len]", 64); await sleep(300);
 
   /* every new control writes its key, off its default; back at its default the key is gone */
   const vk = (r, sl, k) => r.voices && r.voices[sl] ? r.voices[sl][k] : undefined;
@@ -132,8 +140,9 @@ try {
   let ra = await R();
   check("accent cycle 6, pulses 2, rotate 1, lift 4 dB write accent {len 6, pulses 2, rot 1, db 4}", JSON.stringify(ra.accent) === JSON.stringify({ len: 6, pulses: 2, rot: 1, db: 4 }), ra.accent);
   check("the accent's cells in its heading: 6, 2 lit", await ev("document.querySelectorAll('#rp-body .rhyacc i').length === 6 && document.querySelectorAll('#rp-body .rhyacc i.on').length === 2"), null);
-  for (const [k] of [["accDb"], ["accRot"], ["accPulses"], ["accLen"]]) { await put(`#rp-body input[data-k=${k}]`, 0); await sleep(250); }
-  check("accent back to 0s: the key gone", !("accent" in (await R())), (await R()).accent);
+  await put("#rp-body input[data-k=accLen]", 0); await sleep(300);
+  check("accent cycle back to 0 (pulses, rotate, lift still set): the key gone, their rows read 0", !("accent" in (await R())) &&
+    await ev("['accPulses', 'accRot', 'accDb'].every(function (k) { return +document.querySelector('#rp-body input[data-k=' + k + ']').value === 0; })"), (await R()).accent);
   await put("#rp-body input[data-k=mutate]", 0.25); await sleep(250);
   await put("#rp-body input[data-k=build]", 1); await sleep(250);
   ra = await R();
@@ -153,6 +162,16 @@ try {
   check("the popover says it in pulses per hit", /× 1\.6/.test(await ev("document.querySelector('#rp-body .seq-pop .seq-say').textContent")), await ev("document.querySelector('#rp-body .seq-pop .seq-say').textContent"));
   await s.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await s.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await sleep(300);
   check("its chip's bar shows ×1.6 (80 %)", await ev("Math.abs(parseFloat(getComputedStyle(document.querySelectorAll('#rp-body .seq-chip')[1].querySelector('.dens')).getPropertyValue('--d')) - 1.6) < 1e-6"), null);
+  /* fix round 1 (I2): reopened, the section shows what was stored; an edit reaches every chip of its letter */
+  await click("#rp-body .seq-chip", 1); await sleep(500);
+  const re = JSON.parse(await ev("JSON.stringify([+document.querySelector('#rp-body .seq-pop input[data-k=secDensity]').value, document.querySelector('#rp-body .seq-pop .seq-say').textContent])"));
+  check("B reopened: its density 1.6, said × 1.6", re[0] === 1.6 && /× 1\.6/.test(re[1]), re);
+  await s.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await s.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await sleep(300);
+  await click("#rp-body .seq-chip", 0); await sleep(500);
+  await put("#rp-body .seq-pop input[data-k=secDensity]", 0.6); await sleep(400);
+  const aa = JSON.parse(await ev("JSON.stringify([0, 2].map(function (i) { var c = document.querySelectorAll('#rp-body .seq-chip')[i]; return [parseFloat(c.querySelector('.dens').style.getPropertyValue('--d')), /×0.6 ·/.test(c.title)]; }))"));
+  check("A at ×0.6: both A chips' bars and titles say so", aa.every((x) => Math.abs(x[0] - 0.6) < 1e-9 && x[1]), aa);
+  await s.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await s.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await sleep(300);
 
   /* Generate a form: an arrangement with densities, a fill every 8 and a 1-bar build */
   await byText("#rp-body button", "Generate a form"); await sleep(500);
@@ -205,6 +224,11 @@ try {
     const b = JSON.parse(await fit());
     console.log("fit " + w + "x" + h, JSON.stringify(a), "inner", JSON.stringify(c), "popover", JSON.stringify(b));
     const lim = w === 1440 ? [0, 0] : [15, 6.7];
+    /* fix round 1 (I1): the card one height both ways at this size too */
+    const hp = await cardH("low"); await click(card("low") + " .hithead .seq-seg button", 1); await sleep(400);
+    const hf = await cardH("low"); await click(card("low") + " .hithead .seq-seg button", 0); await sleep(400);
+    console.log("card " + w + "x" + h + ": pattern", hp, "effects", hf);
+    check(`card ${w}x${h}: one height both ways (within 2 px), no taller than today's`, Math.abs(hp - hf) <= 2 && Math.max(hp, hf) <= CARD_TODAY + 2, [hp, hf]);
     check(`fit ${w}x${h}: page 0, #rp-body scroll <= ${lim[0]}, spill <= ${lim[1]} (popover open too); nothing spills a column, card or the strip`,
       a.page === 0 && a.scroll <= lim[0] && a.spill <= lim[1] && b.page === 0 && b.scroll <= lim[0] && b.spill <= lim[1] && c.worst === 0, [a, b, c]);
     await s.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await s.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await sleep(300);
