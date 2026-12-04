@@ -6068,13 +6068,30 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
      The desk only (Decision 4: a phone keeps today's panel). Old controls store as today; a new one makes the form
      (FsSeqModel.ensureForm) and every write is stored through FsSeqModel.clean (A-2: an old point never silently gains a form). */
   var melUi = { id: null, tab: 0, page: 0, chain: -1, sec: { open: -1 } }, melUndo = null, melTickFn = null, melPopCell = null;
+  var rhyUi = { id: null, fx: {}, sec: { open: -1 } }, hitTickFn = null;   /* seq 2: the Rhythm panel's view per card, its open section, its tick */
   function melSeqDesk() { return !!window.FsSeq && !soundTabbed(); }
   /* what clean says to store, written back into the same objects, so the panel's references stay good */
-  function seqCleanIn(r) {
-    var c = FsSeqModel.clean(r, "melody"), m = r.melody, k;
+  function seqCleanIn(r, kind) {
+    var c = FsSeqModel.clean(r, kind || "melody"), m = r.melody, vs = r.voices, k;
     for (k in r) { delete r[k]; }
     Object.assign(r, c);
     if (m && c.melody) { for (k in m) { delete m[k]; } Object.assign(m, c.melody); r.melody = m; }
+    if (vs && c.voices) {   /* seq 2: the hits' voice objects too (the cards hold them) */
+      Object.keys(c.voices).forEach(function (sl) { var o = vs[sl], n = c.voices[sl]; if (o && n && o !== n) { for (k in o) { delete o[k]; } Object.assign(o, n); c.voices[sl] = o; } });
+      for (k in vs) { delete vs[k]; } Object.assign(vs, c.voices); r.voices = vs;
+    }
+  }
+  /* a new control: fn runs on a provisional form; when what clean would store is unchanged (a default pressed again, "off" chosen
+     on an old point) nothing is made or stored - only a real change makes the form (ensureForm: its seed, cadence auto) (A-2) */
+  function seqCommitNew(f, r, kind, fn) {
+    var before = JSON.stringify(FsSeqModel.clean(r, kind)), had = "form" in r;
+    if (!had) { r.form = {}; }
+    fn();
+    var prov = r.form;
+    if (!had) { delete r.form; }
+    if (JSON.stringify(FsSeqModel.clean(had ? r : Object.assign({}, r, { form: prov }), kind)) === before) { seqCleanIn(r, kind); return false; }
+    if (!had) { FsSeqModel.ensureForm(r); Object.keys(prov).forEach(function (k) { r.form[k] = prov[k]; }); }
+    seqCleanIn(r, kind); claimEdit(f); save(); return true;
   }
   /* pattern 0 is A (the melody's own len and steps), 1 and 2 are B and C (pats); a missing one plays A, a junk one rests */
   function melPat(m, tab) {
@@ -6127,19 +6144,7 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
     var point = pointColumn(f, soundOf(f), commitQ), desk = melSeqDesk(), id = f.properties.id;
     if (melUi.id !== id) { melUi = { id: id, tab: 0, page: 0, chain: -1, sec: { open: -1 } }; melUndo = null; }
     melTickFn = null;
-    /* a new control: fn runs on a provisional form; when what clean would store is unchanged (a default pressed again, "off" chosen
-       on an old point) nothing is made or stored - only a real change makes the form (ensureForm: its seed, cadence auto) (A-2) */
-    var commitNew = function (fn) {
-      var before = JSON.stringify(FsSeqModel.clean(r, "melody")), had = "form" in r;
-      melUndo = null;
-      if (!had) { r.form = {}; }
-      fn();
-      var prov = r.form;
-      if (!had) { delete r.form; }
-      if (JSON.stringify(FsSeqModel.clean(had ? r : Object.assign({}, r, { form: prov }), "melody")) === before) { seqCleanIn(r); return false; }
-      if (!had) { FsSeqModel.ensureForm(r); Object.keys(prov).forEach(function (k) { r.form[k] = prov[k]; }); }
-      seqCleanIn(r); claimEdit(f); save(); return true;
-    };
+    var commitNew = function (fn) { melUndo = null; return seqCommitNew(f, r, "melody", fn); };
     var live = function () {
       return core && core.on && core.watch === id && core.form && core.live && performance.now() - core.live.t < 1000 ? core.form : null;
     };
@@ -6687,11 +6692,13 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
 
   var gwRAF = null;
   function grainWaveTick() {
-    if ($("#rhythmpanel").hidden || !document.querySelector("#rp-body .grainwave")) {
+    var gw = document.querySelector("#rp-body .grainwave");
+    if ($("#rhythmpanel").hidden || (!gw && !hitTickFn)) {
       gwRAF = null; return;
     }
     gwRAF = requestAnimationFrame(grainWaveTick);
     if (document.hidden) { return; }
+    if (!gw) { hitTickFn(); return; }   /* seq 2: the Rhythm panel's strip and cells */
     var mw = document.querySelector("#rp-body .melwave"), mf = feature(selected);
     if (mw) { if (mf) { melodyWaveDraw(mw, mf); } if (melTickFn) { melTickFn(); } return; }
     grainWaveDraw();
@@ -6726,6 +6733,7 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
     var r = rhythmOf(f), q = soundOf(f), body = $("#rp-body");
     $("#rp-title").textContent = "Sound · " + MODE_LABEL[modeOf(f)] + " · " + label(f);
     body.textContent = "";
+    hitTickFn = null;
     coreWatch(f.properties.id);   /* 8a: its meter, its grains on the waveform */
 
     /* Every point has a presence whether or not it has anything to play, so This point is the
@@ -6740,19 +6748,37 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
       return;
     }
     var point = pointColumn(f, q, commitQ);
+    /* seq 2 (design/seq/rhythm-mock.html, Kerem approved 2026-12-04): on the desk the form strip first, each hit's own cycle,
+       ratchet and repeats behind a pattern | effects toggle, groove, mutate and build in Phrase, the accent cycle under Generate.
+       Old controls store as today; a new one goes through seqCommitNew (FsSeqModel.clean, A-2). Tabbed: today's panel. */
+    var desk = melSeqDesk(), id = f.properties.id;
+    if (rhyUi.id !== id) { rhyUi = { id: id, fx: {}, sec: { open: -1 } }; }
+    var commitNew = function (fn) { return seqCommitNew(f, r, "hits", fn); };
+    var tempo = function () { return pacer ? pacer.patch.tempo : 72; };
+    var fresh = function () { return !!(core && core.on && core.watch === id && core.live && performance.now() - core.live.t < 1000); };
 
     /* C-5: the empty state, which is where a panel usually gives itself away. A sequencer
        with nothing to sequence should say so and say where to go, not offer four cards of
        controls that do nothing when you move them. */
     var hitsOn = f.properties.hits || {};
     var filled = HIT_SLOTS.filter(function (k) { return hitsOn[k]; });
+    var strip = null;
+    if (desk) {
+      strip = FsSeq.formStrip(body, { kind: "rhythm", state: rhyUi.sec,
+        get: function () { return r.form; },
+        set: function (fn, quiet) { commitNew(function () { fn(r.form); }); if (!quiet) { melAgain(); } },
+        live: function () { return fresh() && core.form ? core.form : null; }, sound: function () { return !!(core && core.on); }, tempo: tempo,
+        pulses: function () { return filled.map(function (k) { return [slotName(k), r.voices[k].pulses]; }); },
+        offText: "Form off — one section, endless · each hit loops on its own cycle" });
+    }
     if (!filled.length) {
       soundColumns(body, "hits", [
         { title: "Point", nodes: point },
         { title: "Rhythm", span: 3, nodes: [soundEmpty("No hits attached yet.",
           "This point is set to Rhythm. Attach a low, a mid, a high and a free sound on its " +
-          "card, and each one gets a Euclidean pattern here, in tempo with the route.")] }
+          "card, and each one gets a Euclidean pattern here, in tempo with the route" + (desk ? ", in the form above." : "."))] }
       ], 4);
+      if (strip) { strip.reopen(); hitTickFn = strip.tick; grainWaveStart(); }
       return;
     }
 
@@ -6770,6 +6796,77 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
     RESONATE_FIELDS.forEach(function (fl) { line.push(buildRhythmRow(fl, r, commitR)); });
     var phrase = [ppHeading("Phrase", "Four related patterns, cycled one phrase at a time")];
     RHYTHM_FIELDS.slice(4).forEach(function (fl) { phrase.push(buildRhythmRow(fl, r, commitR)); });
+
+    /* a new control's row: label, knob (a range), readout; o: { k, label, min, max, step, val, def, fmt, hint, off, set(v) } -
+       a disabled one (off) never writes */
+    var newRow = function (o) {
+      var row = document.createElement("label"); row.className = "pprow" + (o.off ? " off" : "");
+      if (o.hint) { row.title = o.hint; }
+      var lab = document.createElement("span"); lab.textContent = o.label;
+      var inp = document.createElement("input"), out = document.createElement("i");
+      inp.type = "range"; inp.min = o.min; inp.max = o.max; inp.step = o.step; inp.value = o.val; inp.dataset.k = o.k; inp.dataset.def = o.def; inp.disabled = !!o.off;
+      var show = function () { out.textContent = o.fmt(+inp.value); };
+      show();
+      inp.addEventListener("input", function () { if (inp.disabled) { return; } show(); o.set(+inp.value); });
+      if (o.change) { inp.addEventListener("change", function () { if (!inp.disabled) { o.change(); } }); }
+      row.appendChild(lab); row.appendChild(inp); row.appendChild(out);
+      row.setOff = function (off) { inp.disabled = off; row.classList.toggle("off", off); show(); };
+      return row;
+    };
+    var segRow = function (label, seg, out, hint) {
+      var row = document.createElement("div"); row.className = "pprow hitseg";
+      if (hint) { row.title = hint; }
+      var lab = document.createElement("span"); lab.textContent = label;
+      row.appendChild(lab); row.appendChild(seg); row.appendChild(out);
+      return row;
+    };
+    if (desk) {
+      /* groove: a template that only delays (straight · swing16 · swing8 · shuffle · layback), its amount and its timing */
+      var g = r.groove && typeof r.groove === "object" ? r.groove : null, gt = g && FsSeqModel.GROOVES.indexOf(g.t) > 0 ? g.t : "straight";
+      var gamt = g && typeof g.amt === "number" ? Math.max(0, Math.min(1, g.amt)) : 0, straight = gt === "straight";
+      var grow = document.createElement("label"); grow.className = "pprow";
+      grow.title = "straight · swing16 · swing8 · shuffle · layback — it only delays";
+      var glab = document.createElement("span"); glab.textContent = "groove";
+      var gsel = document.createElement("select"); gsel.dataset.k = "groove"; gsel.dataset.fk = "groove";
+      FsSeqModel.GROOVES.forEach(function (t) { var op = document.createElement("option"); op.value = op.textContent = t; gsel.appendChild(op); });
+      gsel.value = gt;
+      gsel.addEventListener("change", function () {
+        var t = gsel.value;
+        commitNew(function () { if (t === "straight") { delete r.groove; } else { r.groove = { t: t, amt: gamt || 0.5 }; } });   /* straight: the key gone */
+        melAgain();
+      });
+      grow.appendChild(glab); grow.appendChild(gsel);
+      var sketch = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      sketch.setAttribute("class", "rhysketch"); sketch.setAttribute("viewBox", "0 0 200 18"); sketch.setAttribute("preserveAspectRatio", "none"); sketch.setAttribute("aria-hidden", "true");
+      var trow = document.createElement("div"); trow.className = "pprow" + (straight ? " off" : "");
+      trow.title = "two beats of 16ths: grey as written, green as played";
+      var tlab = document.createElement("span"); tlab.textContent = "timing";
+      var tout = document.createElement("i");
+      var drawGroove = function (a) {
+        var six = 15 / tempo(), late = function (kb) {   /* the core's hits_grid: each 16th's delay, s */
+          return gt === "swing16" ? (kb % 2 ? a * six / 3 : 0) : gt === "swing8" || gt === "shuffle" ? (kb % 4 === 2 ? a * 2 * six / 3 : 0) : gt === "layback" ? (kb === 4 || kb === 12 ? a * 0.02 : 0) : 0; };
+        var h = '<line class="base" x1="0" y1="17" x2="200" y2="17"/>', most = 0;
+        for (var i = 0; i < 8; i++) {
+          var x = 6 + i * 24, d = late(i) / six * 24; most = Math.max(most, late(i));
+          h += '<line class="g" x1="' + x + '" y1="' + (i % 4 ? 11 : 6) + '" x2="' + x + '" y2="17"/><line class="p" x1="' + (x + d).toFixed(1) + '" y1="' + (i % 4 ? 8 : 3) + '" x2="' + (x + d).toFixed(1) + '" y2="14"/>';
+        }
+        sketch.innerHTML = h;
+        tout.textContent = straight ? "—" : "+" + Math.round(most * 1000) + " ms";
+      };
+      drawGroove(gamt);
+      trow.appendChild(tlab); trow.appendChild(sketch); trow.appendChild(tout);
+      phrase.push(grow);
+      phrase.push(newRow({ k: "grooveAmt", label: "amount", min: 0, max: 1, step: 0.05, val: gamt, def: 0, fmt: pctFmt, off: straight,
+        hint: "how far the late 16ths sit: swing up to a third of a 16th (swing8 and shuffle two thirds), layback up to 20 ms",
+        set: function (v) { commitNew(function () { r.groove = { t: gt, amt: v }; }); gamt = v; drawGroove(v); } }));
+      phrase.push(trow);
+      phrase.push(newRow({ k: "mutate", label: "mutate", min: 0, max: 1, step: 0.05, val: typeof r.mutate === "number" ? r.mutate : 0, def: 0, fmt: pctFmt,
+        hint: "each loop a hit flips 1–2 steps; at 100 % at most a quarter of its cycle away from its pattern",
+        set: function (v) { commitNew(function () { r.mutate = v; }); setMeta(); } }));
+      phrase.push(newRow({ k: "build", label: "build", min: 0, max: 4, step: 1, val: typeof r.build === "number" ? r.build : 0, def: 0,
+        fmt: function (v) { return v ? v + (v === 1 ? " bar" : " bars") : "off"; }, hint: "the last bars before a change: denser, more ratchets",
+        set: function (v) { commitNew(function () { r.build = v; }); } }));
+    }
 
     var rnd = document.createElement("button");
     rnd.type = "button"; rnd.className = "ghost";
@@ -6799,6 +6896,43 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
     acts.className = "ppactions";
     acts.appendChild(rnd); acts.appendChild(rndFx);
     var gen = [ppHeading("Generate"), acts];
+    if (desk) {
+      var rndForm = document.createElement("button");
+      rndForm.type = "button"; rndForm.className = "ghost"; rndForm.dataset.fk = "genform";
+      rndForm.textContent = "Generate a form";
+      rndForm.title = "An arrangement with densities, a fill every 8 bars and a 1-bar build, from a seed";
+      rndForm.addEventListener("click", function () {
+        var gf = FsSeqModel.generateForm(1 + Math.floor(Math.random() * 99999), "rhythm");
+        commitNew(function () { Object.assign(r.form, gf.form); r.build = gf.build; });
+        melAgain(); toast("A new form · " + gf.form.order.replace(/'/g, "′"));
+      });
+      acts.appendChild(rndForm);
+      /* the accent cycle: its own steps (0 = off), its pulses lit in the heading, the lift they get */
+      var A = r.accent && typeof r.accent === "object" ? r.accent : {};
+      var acc = { len: A.len | 0, pulses: A.pulses | 0, rot: A.rot | 0, db: typeof A.db === "number" ? A.db : 0 };
+      var ah = ppHeading("Accent", "the accent cycle: lit steps are accented"), cells = document.createElement("span");
+      cells.className = "rhyacc"; ah.appendChild(cells);
+      var drawAcc = function () {
+        cells.textContent = "";
+        if (!acc.len) { return; }
+        rotated(euclid(Math.min(acc.pulses, acc.len), acc.len), acc.rot).forEach(function (on) { var c = document.createElement("i"); if (on) { c.className = "on"; } cells.appendChild(c); });
+      };
+      drawAcc();
+      var accRows = [];
+      var putAcc = function (k) { return function (v) {
+        acc[k] = v; drawAcc();
+        commitNew(function () { r.accent = { len: acc.len, pulses: acc.pulses, rot: acc.rot, db: acc.db }; });
+        if (k === "len") { accRows.forEach(function (x) { x.setOff(!acc.len); }); }
+      }; };
+      gen.push(ah);
+      gen.push(newRow({ k: "accLen", label: "cycle", min: 0, max: 64, step: 1, val: acc.len, def: 0, fmt: function (v) { return v ? String(v) : "off"; },
+        hint: "its own cycle of steps; 0 = off", set: putAcc("len") }));
+      accRows.push(newRow({ k: "accPulses", label: "pulses", min: 0, max: 64, step: 1, val: acc.pulses, def: 0, off: !acc.len, fmt: String, set: putAcc("pulses") }));
+      accRows.push(newRow({ k: "accRot", label: "rotate", min: 0, max: 63, step: 1, val: acc.rot, def: 0, off: !acc.len, fmt: function (v) { return "↺ " + v; }, set: putAcc("rot") }));
+      accRows.push(newRow({ k: "accDb", label: "lift", min: 0, max: 9, step: 0.5, val: acc.db, def: 0, off: !acc.len, fmt: function (v) { return "+" + v + " dB"; },
+        hint: "added to the hits that land on an accent", set: putAcc("db") }));
+      gen = gen.concat(accRows);
+    }
 
     /* One control row, the patch's shape: label, fader, readout in its unit. */
     function hitRow(spec, cfg, slot, onInput) {
@@ -6811,6 +6945,7 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
       inp.type = "range"; inp.min = spec.min; inp.max = spec.max; inp.step = spec.step;
       inp.value = cfg[spec.k];
       inp.dataset.def = defaultRhythm().voices[slot][spec.k];
+      inp.dataset.k = spec.k;
       inp.title = "Shift-drag for fine steps · double-click to reset";
       var out = document.createElement("i");
       var show = function () {
@@ -6827,85 +6962,120 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
 
     /* One voice, one card: the pattern it plays (what you touch constantly), then its colour
        (crush/drive/delay/stretch — dialled in once and mostly left alone), then the pattern
-       drawn. The same rows in the same order on all four. */
+       drawn. The same rows in the same order on all four. On the desk the two share the card's
+       height behind a pattern | effects toggle (C-8). */
     function hitCard(slot) {
       var cfg = r.voices[slot];
       var card = document.createElement("section");
-      card.className = "hitcard" + (hitsOn[slot] ? "" : " unset");
+      card.className = "hitcard" + (hitsOn[slot] ? "" : " unset") + (desk ? " desk" : "");
+      card.dataset.slot = slot;
       var head = document.createElement("div");
       head.className = "hithead";
       var nm = document.createElement("b");
       nm.textContent = slotName(slot);
       var nums = document.createElement("em");
       head.appendChild(nm); head.appendChild(nums);
+      var fx = desk && !!rhyUi.fx[slot];
+      if (desk) {
+        var tg = FsSeq.seg([[0, "pattern"], [1, "effects"]], fx ? 1 : 0, function (v) { rhyUi.fx[slot] = v === 1; melAgain(); },
+          { cls: "hitview", label: slotName(slot) + ": pattern or effects", fk: "view:" + slot });
+        tg.title = "pattern: what it plays · effects: its colour";
+        head.appendChild(tg);
+      }
       card.appendChild(head);
+      var stepsNow = Math.max(1, Math.min(64, r.steps | 0));
+      var lenOf = function () { var n = cfg.len | 0; return n >= 1 ? Math.min(64, n) : stepsNow; };
       /* The numbers that made the pattern, said plainly. The cells show you the shape;
          E(13,64) tells you why it is that shape and what to change. */
       var showNums = function () {
-        var st = Math.max(1, Math.min(64, r.steps | 0));
+        var st = lenOf();
         nums.textContent = hitsOn[slot]
           ? "E(" + Math.min(cfg.pulses, st) + "," + st + ")" + (cfg.rotate ? " ↺" + cfg.rotate : "")
           : "nothing attached";
       };
       showNums();
 
-      var stepsNow = Math.max(1, Math.min(64, r.steps | 0));
       var onPattern = function () { showNums(); commitR(); drawPattern(slot, r); };
-      var main = document.createElement("div");
-      main.className = "hitmain";
-      main.appendChild(hitRow({ k: "pulses", label: "pulses", min: 0, max: stepsNow, step: 1 },
-        cfg, slot, onPattern));
-      main.appendChild(hitRow({ k: "rotate", label: "rotate", min: 0, max: stepsNow - 1, step: 1,
-        fmt: function (v) { return "↺ " + v; } }, cfg, slot, onPattern));
-      main.appendChild(hitRow({ k: "gain", label: "level", min: 0, max: 1, step: 0.05 },
-        cfg, slot, commitR));
-      card.appendChild(main);
+      if (!fx) {
+        var main = document.createElement("div");
+        main.className = "hitmain";
+        main.appendChild(hitRow({ k: "pulses", label: "pulses", min: 0, max: desk ? lenOf() : stepsNow, step: 1 },
+          cfg, slot, onPattern));
+        main.appendChild(hitRow({ k: "rotate", label: "rotate", min: 0, max: (desk ? lenOf() : stepsNow) - 1, step: 1,
+          fmt: function (v) { return "↺ " + v; } }, cfg, slot, onPattern));
+        if (desk) {
+          var rn = null, rnOut = document.createElement("i");
+          var rnShow = function () { var k = cfg.rN | 0 || 2; rnOut.textContent = cfg.ratchet > 0 ? Math.round(divSeconds(r.div, tempo()) * 1000 / k) + " ms" : "—"; };
+          main.appendChild(newRow({ k: "len", label: "cycle", min: 1, max: 64, step: 1, val: lenOf(), def: stepsNow, fmt: function (v) { return v + "/64"; },
+            hint: "this hit's own cycle, 1 to 64 steps; the others keep theirs (" + stepsNow + ": the line's steps)",
+            set: function (v) { commitNew(function () { cfg.len = v === stepsNow ? 0 : v; }); showNums(); drawPattern(slot, r); markPattern(); },
+            change: melAgain }));   /* released: pulses and rotate take the new cycle's range */
+          var ratRow = newRow({ k: "ratchet", label: "ratchet", min: 0, max: 1, step: 0.05, val: cfg.ratchet > 0 ? Math.min(1, cfg.ratchet) : 0, def: 0, fmt: pctFmt,
+            hint: "the chance a hit repeats inside its step",
+            set: function (v) { commitNew(function () { cfg.ratchet = v; }); [].forEach.call(rn.querySelectorAll("button"), function (b) { b.disabled = !(v > 0); });
+              rnRow.classList.toggle("off", !(v > 0)); rnShow(); } });
+          main.appendChild(ratRow);
+          rn = FsSeq.seg([[2, "×2"], [3, "×3"], [4, "×4"]], cfg.rN | 0 || 2, function (v) { commitNew(function () { cfg.rN = v; }); melAgain(); },
+            { cls: "hitrn", label: "repeats", fk: "rn:" + slot, dis: function () { return !(cfg.ratchet > 0); } });
+          rnShow();
+          var rnRow = segRow("repeats", rn, rnOut, "the repeats inside a step, each −2 dB; the readout is their spacing at this tempo");
+          if (!(cfg.ratchet > 0)) { rnRow.classList.add("off"); }
+          main.appendChild(rnRow);
+        }
+        main.appendChild(hitRow({ k: "gain", label: "level", min: 0, max: 1, step: 0.05 },
+          cfg, slot, commitR));
+        card.appendChild(main);
+      }
 
-      var fxBox = document.createElement("div");
-      fxBox.className = "hitfx";
-      card.appendChild(fxBox);
-      var sub = document.createElement("div");
-      sub.className = "hitsub";
-      sub.textContent = "effects";
-      fxBox.appendChild(sub);
-      var onFx = function () {
-        commitR();
-        applyHitFx(bed && bed.rhythms[f.properties.id], r);
-      };
-      fxBox.appendChild(hitRow({ k: "crush", label: "crush", min: 0, max: 1, step: 0.02,
-        hint: "bitcrush, blended in" }, cfg, slot, onFx));
-      fxBox.appendChild(hitRow({ k: "drive", label: "drive", min: 0, max: 1, step: 0.02,
-        hint: "saturation, blended in" }, cfg, slot, onFx));
-      /* A musical division, not a free number — the same idiom as the step length and the
-         shared room's own delay. Its length in seconds goes to the readout column. */
-      var delWrap = document.createElement("label");
-      delWrap.className = "pprow";
-      var delLab = document.createElement("span");
-      delLab.textContent = "delay";
-      var delSel = document.createElement("select");
-      DIVISIONS.forEach(function (d) {
-        var op = document.createElement("option");
-        op.value = d; op.textContent = DIV_LABEL[d] || d;
-        delSel.appendChild(op);
-      });
-      delSel.value = cfg.delayDiv;
-      var delOut = document.createElement("i");
-      var delShow = function () {
-        delOut.textContent = divSeconds(delSel.value, pacer ? pacer.patch.tempo : 72).toFixed(2) + " s";
-      };
-      delShow();
-      delSel.addEventListener("change", function () { cfg.delayDiv = delSel.value; delShow(); onFx(); });
-      delWrap.appendChild(delLab); delWrap.appendChild(delSel); delWrap.appendChild(delOut);
-      fxBox.appendChild(delWrap);
-      fxBox.appendChild(hitRow({ k: "delayFb", label: "feedback", min: 0, max: 0.85, step: 0.02 },
-        cfg, slot, onFx));
-      fxBox.appendChild(hitRow({ k: "delayWet", label: "delay mix", min: 0, max: 1, step: 0.02 },
-        cfg, slot, onFx));
-      fxBox.appendChild(hitRow({ k: "stretch", label: "stretch", min: 0, max: 1, step: 0.02,
-        hint: "the granular warp on this voice alone" }, cfg, slot, function () {
+      if (!desk || fx) {
+        var fxBox = document.createElement("div");
+        fxBox.className = "hitfx";
+        card.appendChild(fxBox);
+        if (!desk) {
+          var sub = document.createElement("div");
+          sub.className = "hitsub";
+          sub.textContent = "effects";
+          fxBox.appendChild(sub);
+        }
+        var onFx = function () {
           commitR();
-          applyHitStretch(bed && bed.rhythms[f.properties.id], r);
-        }));
+          applyHitFx(bed && bed.rhythms[f.properties.id], r);
+        };
+        fxBox.appendChild(hitRow({ k: "crush", label: "crush", min: 0, max: 1, step: 0.02,
+          hint: "bitcrush, blended in" }, cfg, slot, onFx));
+        fxBox.appendChild(hitRow({ k: "drive", label: "drive", min: 0, max: 1, step: 0.02,
+          hint: "saturation, blended in" }, cfg, slot, onFx));
+        /* A musical division, not a free number — the same idiom as the step length and the
+           shared room's own delay. Its length in seconds goes to the readout column. */
+        var delWrap = document.createElement("label");
+        delWrap.className = "pprow";
+        var delLab = document.createElement("span");
+        delLab.textContent = "delay";
+        var delSel = document.createElement("select");
+        DIVISIONS.forEach(function (d) {
+          var op = document.createElement("option");
+          op.value = d; op.textContent = DIV_LABEL[d] || d;
+          delSel.appendChild(op);
+        });
+        delSel.value = cfg.delayDiv;
+        var delOut = document.createElement("i");
+        var delShow = function () {
+          delOut.textContent = divSeconds(delSel.value, tempo()).toFixed(2) + " s";
+        };
+        delShow();
+        delSel.addEventListener("change", function () { cfg.delayDiv = delSel.value; delShow(); onFx(); });
+        delWrap.appendChild(delLab); delWrap.appendChild(delSel); delWrap.appendChild(delOut);
+        fxBox.appendChild(delWrap);
+        fxBox.appendChild(hitRow({ k: "delayFb", label: "feedback", min: 0, max: 0.85, step: 0.02 },
+          cfg, slot, onFx));
+        fxBox.appendChild(hitRow({ k: "delayWet", label: "delay mix", min: 0, max: 1, step: 0.02 },
+          cfg, slot, onFx));
+        fxBox.appendChild(hitRow({ k: "stretch", label: "stretch", min: 0, max: 1, step: 0.02,
+          hint: "the granular warp on this voice alone" }, cfg, slot, function () {
+            commitR();
+            applyHitStretch(bed && bed.rhythms[f.properties.id], r);
+          }));
+      }
 
       var pat = document.createElement("div");
       pat.className = "rpat cells16";
@@ -6914,6 +7084,14 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
       return card;
     }
     var cards = HIT_SLOTS.map(hitCard);
+
+    /* the four hits' heading says what the cells show: the step playing, this loop's mutations - only while it plays */
+    var meta = document.createElement("span"); meta.className = "ppmeta rhymeta";
+    var setMeta = function () {
+      var t = !(fresh() && core.hits) ? "sound off — the cells wait for it" : r.mutate > 0 ? "lit: the step playing · ringed: flipped by mutate this loop" : "lit: the step playing";
+      if (meta.textContent !== t) { meta.textContent = t; }
+    };
+    setMeta();
 
     /* Tabbed, each voice is a tab of its own: one card is the height of a tab, four stacked
        were not. */
@@ -6934,6 +7112,7 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
       var mhead = document.createElement("div");
       mhead.className = "pphead";
       mhead.appendChild(ppHeading("The four hits"));
+      if (desk) { mhead.appendChild(meta); }
       body.appendChild(mhead);
       var grid = document.createElement("div");
       grid.className = "hitcards";
@@ -6943,6 +7122,10 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
     HIT_SLOTS.forEach(function (slot) { drawPattern(slot, r); });
     syncRanges(body);
     markPattern();
+    if (strip) { strip.reopen(); }
+    /* every frame: the strip's playhead and the cells (core.hits), each touched only when it moved */
+    hitTickFn = function () { if (!body.isConnected) { return; } if (strip) { strip.tick(); } setMeta(); markPattern(); };
+    hitTickFn(); grainWaveStart();
   }
 
   /* How long one pass through the play range takes: the range length times the stretch
@@ -7505,25 +7688,38 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
     if (!el) { return; }
     var cfg = r.voices[slot];
     var steps = Math.max(1, Math.min(64, r.steps | 0));
-    var pat = rotated(euclid(Math.min(cfg.pulses, steps), steps), cfg.rotate || 0);
-    el.textContent = "";
-    pat.forEach(function (on, i) {
-      var c = document.createElement("i");
-      c.className = (on ? "on" : "") + (i % 4 === 0 ? " beat" : "");
+    /* seq 2: a hit's own cycle (voices.*.len, 1-64; absent = the steps): its pattern over its cycle, cells past it dimmed */
+    var len = (cfg.len | 0) >= 1 ? Math.min(64, cfg.len | 0) : steps;
+    var pat = rotated(euclid(Math.min(cfg.pulses, len), len), cfg.rotate || 0);
+    el.textContent = ""; delete el.dataset.mk;
+    for (var i = 0; i < Math.max(steps, len); i++) {
+      var c = document.createElement("i"), on = i < len && pat[i];
+      c.className = (on ? "on" : "") + (i % 4 === 0 ? " beat" : "") + (i >= len ? " past" : "");
+      if (on) { c.dataset.on = "1"; }
       el.appendChild(c);
-    });
+    }
   }
 
-  /* Where the sequencer actually is, so the panel and the sound agree. */
+  /* Where the sequencer actually is, so the panel and the sound agree. seq 2: from the core (core.hits, the watched point, while
+     it plays): each hit's own step lit, and this loop's mutations ringed (a cell flipped on or off). Else today's (the Tone bed's step). */
   function markPattern() {
     if ($("#rhythmpanel").hidden) { return; }
     var f = feature(selected);
     if (!f) { return; }
-    var R = (bed && bed.rhythms) ? bed.rhythms[f.properties.id] : null;
+    var id = f.properties.id, H = core && core.on && core.watch === id && core.hits && core.live && performance.now() - core.live.t < 1000 ? core.hits : null;
+    var R = (bed && bed.rhythms) ? bed.rhythms[id] : null;
     var steps = Math.max(1, rhythmOf(f).steps | 0);
     var at = R ? (((R.step - 1) % steps) + steps) % steps : -1;
     document.querySelectorAll("#rp-body .rpat").forEach(function (el) {
-      [].forEach.call(el.children, function (c, i) { c.classList.toggle("now", i === at); });
+      var s = HIT_SLOTS.indexOf(el.dataset.slot), m = H && s >= 0 ? [H[s * 4 + 1], H[s * 4 + 2], H[s * 4 + 3]] : null, a = m ? H[s * 4] : at;
+      var key = a + ":" + (m ? m.join(",") : "");
+      if (el.dataset.mk === key) { return; }   /* the DOM only when it moved */
+      el.dataset.mk = key;
+      [].forEach.call(el.children, function (c, i) {
+        var b = m ? ((i < 22 ? m[0] >> i : i < 44 ? m[1] >> (i - 22) : m[2] >> (i - 44)) & 1) === 1 : false, on = (c.dataset.on === "1") !== b;
+        c.classList.toggle("on", on); c.classList.toggle("mut", b);
+        c.classList.toggle("now", i === a && (on || !m)); c.classList.toggle("col-now", i === a && !on && !!m);
+      });
     });
   }
 
@@ -9462,6 +9658,7 @@ dl.props dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: ta
       core.live = m;
       window.__fa.coreLive = m;
       core.form = m.form || null; window.__fa.coreForm = core.form;   /* seq 1: the watched point's form position (the strip's lit chip) */
+      core.hits = m.hits || null; window.__fa.coreHits = core.hits;   /* seq 2: its hits' own steps and this loop's mutations */
       if (m.roles) { core.roles = m.roles; labLiveUpdate(m.roles); }       /* 3c.1 F4: each role's notes and level */
       if (m.point && core.on) {   /* 8a: the open point's level and its recent grains (not during the fade after Stop: review I1) */
         var gr = []; for (var gi = 0; gi < m.point[1]; gi++) { gr.push({ age: m.point[2 + 3 * gi], pos: m.point[3 + 3 * gi], len: m.point[4 + 3 * gi] }); }

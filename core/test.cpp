@@ -1144,6 +1144,35 @@ static void test_seq() {
             fs_destroy(q2);
         }
         std::printf("seq melody form live: order A B x2 bars - index 0 0 1 1 0 0, bar 0 1 0 1 0 1, pass 0 0 0 0 1 1; no form -> 0, no handle -> -1\n"); }
+    {   /* seq hits live (Part 2 Task 6): fs_piece_hits - each hit's own step (n mod its len) and this loop's mutation mask;
+           fs_piece_form answers for a grid hits point too */
+        const double SR = 48000, SIX = 60.0 / 90 / 4, BAR = 16 * SIX; const int B = 128; const double PI2 = 2 * 3.141592653589793;
+        fs_device *pc = fs_create("piece"); fs_prepare(pc, (float)SR, B); unsigned seed = 11; fs_piece_test_hooks(pc, fixed_draw, &seed, nullptr, nullptr);
+        const int r = fs_piece_add_route(pc, "{\"version\":17,\"key\":50,\"tempo\":90,\"prog\":[{\"r\":0,\"q\":\"m7\"}],\"voice\":{\"on\":false},\"sect\":{\"on\":false},\"v3\":{\"on\":false},\"bed\":{\"on\":false},\"zones\":{\"on\":false},\"rfx\":{\"drive\":0,\"delayWet\":0,\"revWet\":0,\"cutoff\":20000}}");
+        const int h = fs_piece_rhythm_add(pc, R"({"steps":16,"mutate":1,"voices":{"low":{"pulses":2,"len":5},"mid":{"pulses":3,"len":7},"high":{"pulses":5},"rand":{"pulses":4,"len":12}},"form":{"on":true,"order":"A","sections":{"A":{"bars":8}}}})", 0);
+        const int g = fs_piece_rhythm_add(pc, R"({"steps":16})", 0);   /* no form: not a grid point */
+        const int n = (int)(0.3 * SR);
+        for (int hh : { h, g }) for (int s = 0; s < 4; s++) { short *q = fs_alloc_i16(n); for (int i = 0; i < n; i++) q[i] = (short)(12000 * std::exp(-9.0 * i / n) * std::sin(PI2 * 220.0 * i / SR)); fs_piece_rhythm_source(pc, hh, s, 1, n, q); }
+        fs_piece_rhythm_gain(pc, h, 1); fs_piece_rhythm_gain(pc, g, 1);
+        const int LEN[4] = { 5, 7, 16, 12 }; int reads = 0, bad = 0, masked = 0; float o[16], fp[4];
+        for (int blk = 0; blk * B / SR < 4 * BAR; blk++) {
+            fs_piece_walk(pc, r, 0.3, 0); fs_process(pc, B);
+            if (blk % 7) continue;
+            const int a = fs_piece_hits(pc, h, o), b = fs_piece_form(pc, h, fp); assert(a == 1 && b == 1);
+            if (fp[3] < 0) continue;
+            reads++;
+            for (int s = 0; s < 4; s++) {
+                if ((int)o[s * 4] != (int)fp[3] % LEN[s]) bad++;
+                const uint64_t m = (uint64_t)o[s * 4 + 1] | ((uint64_t)o[s * 4 + 2] << 22) | ((uint64_t)o[s * 4 + 3] << 44);
+                if (m) masked++;
+                if (m >> LEN[s]) bad++;   /* no flip past the hit's own cycle */
+            }
+        }
+        float x[16];
+        std::printf("seq hits live: %d reads over 4 bars, %d wrong (each hit's step = n mod its len 5/7/16/12, no flip past it), %d hit-reads with a mutation; no form -> %d, no handle -> %d\n",
+                    reads, bad, masked, fs_piece_hits(pc, g, x), fs_piece_hits(pc, 99, x));
+        assert(reads > 20 && bad == 0 && masked > 0 && fs_piece_hits(pc, g, x) == 0 && fs_piece_hits(pc, 99, x) == -1 && fs_piece_form(pc, g, fp) == 0);
+        fs_destroy(pc); }
     {   /* seq 1b (Kerem on v8.1: "clicks and clips"): a rich form point against an old point of like density, same envelope and
            slices, rendered block by block side by side (timing on a loaded PC lifts both). Per render: peak, blocks over the
            mix's ceiling (0.8913, where its limiter acts), the second-difference click scan per 128-block against the 500 ms

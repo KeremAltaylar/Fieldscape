@@ -121,3 +121,40 @@
 #rp-body .meltwo { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); }
 #rp-body .meltwo .melpl { grid-template-columns: 2.6rem minmax(0, 1fr); }
 #rp-body .melstack { display: flex; flex-direction: column; gap: var(--s-1); }
+
+/* ---- seq 2: the Rhythm panel (design/seq/rhythm-mock.html, Kerem approved 2026-12-04) ---- */
+/* a section's density in its chip: an upright bar at its right edge, full = x2, the notch x1 */
+#rp-body .seq-chip.dn { padding-right: 13px; }
+#rp-body .seq-chip .dens { position: absolute; right: 4px; top: 5px; bottom: 5px; width: 4px; border-radius: 1px; background: var(--raised); overflow: hidden; }
+#rp-body .seq-chip .dens::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--d) * 50%); background: var(--accent); }
+#rp-body .seq-chip .dens::before { content: ""; position: absolute; left: -1px; right: -1px; bottom: 50%; height: 1px; background: var(--sunk); z-index: 1; }
+#rp-body .seq-kv { display: grid; grid-template-columns: 24px 1fr; align-items: center; gap: var(--s-2); }
+#rp-body .seq-kv input[type=range] { width: 100%; }
+#rp-body .seq-kv i { font: 400 var(--t-xs) var(--font-mono); font-style: normal; color: var(--ink); font-variant-numeric: tabular-nums; }
+/* a disabled new control (groove straight, accent cycle 0, ratchet 0): dimmed and inert; it never writes */
+#rp-body .pprow.off { opacity: 0.45; pointer-events: none; }
+/* groove's timing sketch, a row's height */
+#rp-body .rhysketch { display: block; width: 100%; height: 18px; }
+#rp-body .rhysketch .g { stroke: var(--faint); stroke-width: 1; }
+#rp-body .rhysketch .p { stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
+#rp-body .rhysketch .base { stroke: var(--hairline); stroke-width: 1; }
+/* the accent cycle's cells, after the heading's rule */
+#rp-body h2 .rhyacc { order: 2; flex: none; display: flex; gap: 2px; }
+#rp-body h2 .rhyacc i { width: 10px; height: 10px; border-radius: 1px; background: color-mix(in oklch, var(--ink) 10%, transparent); }
+#rp-body h2 .rhyacc i.on { background: var(--accent); }
+/* a card: pattern | effects in its head, six rows of one height either way */
+#rp-body .hitcard.desk .hithead { align-items: center; gap: var(--s-1); }
+#rp-body .hitcard.desk .hithead b { flex: none; }
+#rp-body .hitcard.desk .hithead em { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#rp-body .hitcard.desk .hitview { flex: none; letter-spacing: 0; }
+#rp-body .hitcard.desk .hitview button { padding: 4px 5px; }
+#rp-body .pprow select[data-k=groove] { grid-column: 2 / 4; }   /* the template's name whole, as the mock
+#rp-body .hitcard.desk .pprow { height: 26px; }
+#rp-body .hitcard .pprow.hitseg .seq-seg { grid-column: 2; }
+/* the drawing: cells past a hit's own cycle dimmed; the step playing lit; a cell mutate flipped this loop ringed in the lamp
+   (filled: a hit added, empty: one taken away) */
+#rp-body .rpat i.past { opacity: 0.28; }
+#rp-body .rpat i.on.now { background: var(--lamp); outline: 0; }
+#rp-body .rpat i.col-now { background: color-mix(in oklch, var(--lamp) 28%, transparent); }
+#rp-body .rpat i.mut { box-shadow: inset 0 0 0 1px var(--sunk), 0 0 0 1px var(--lamp); }
+#rp-body .rpat i.mut:not(.on) { background: transparent; box-shadow: inset 0 0 0 1px var(--lamp); }

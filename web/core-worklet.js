@@ -148,6 +148,7 @@ class FieldscapeEngine extends AudioWorkletProcessor {
     this.statsP = x.fs_engine_stats ? x.malloc(32) : 0;
     this.fxP = x.fs_engine_fx_live ? x.malloc(4 * 32) : 0;     /* the route's master FX live values (core/modfx.hpp Live) */
     this.formP = x.fs_engine_form ? x.malloc(16) : 0;           /* seq 1: the watched point's form position (order index, bar in section, pass, step) */
+    this.hitsP = x.fs_engine_hits ? x.malloc(64) : 0;           /* seq 2: its hits - each one's own step and this loop's mutation mask */
     this.light = 0; this.lightOn = !!(x.fs_engine_light && this.statsP);
     this.lwin = new Uint8Array(Math.round(LIGHT_WINDOW * sampleRate / 128)); this.lw = 0; this.ln = 0;   /* slow (1) or not, a block each */
     this.lneed = Math.ceil(LIGHT_SHARE * this.lwin.length); this.lgrace = 0; this.graceFor(LIGHT_GRACE);
@@ -233,11 +234,13 @@ class FieldscapeEngine extends AudioWorkletProcessor {
     if (this.fxP && x.fs_engine_fx_live(this.e, 0, this.fxP)) { fx = new Float32Array(32); fx.set(new Float32Array(x.memory.buffer, this.fxP, 32)); }
     let form = null;
     if (this.formP && this.watching && x.fs_engine_form(this.e, this.formP) === 1) { form = new Float32Array(4); form.set(new Float32Array(x.memory.buffer, this.formP, 4)); }
-    const tr = [m.buffer]; if (roles) { tr.push(roles.buffer); } if (point) { tr.push(point.buffer); } if (fx) { tr.push(fx.buffer); } if (form) { tr.push(form.buffer); }
+    let hits = null;
+    if (this.hitsP && this.watching && x.fs_engine_hits(this.e, this.hitsP) === 1) { hits = new Float32Array(16); hits.set(new Float32Array(x.memory.buffer, this.hitsP, 16)); }
+    const tr = [m.buffer]; if (roles) { tr.push(roles.buffer); } if (point) { tr.push(point.buffer); } if (fx) { tr.push(fx.buffer); } if (form) { tr.push(form.buffer); } if (hits) { tr.push(hits.buffer); }
     const route = x.fs_engine_route(this.e);
     if (route !== this.lroute) { if (route >= 0) { this.graceFor(LIGHT_GRACE); } this.lroute = route; }   /* a route starts: its cold reads */
     this.port.postMessage({ type: "live", n, clock: v.getFloat64(0, true), root: v.getInt32(8, true), shown: v.getInt32(12, true),
-      route, chord: { step, count: v.getInt32(16, true), label: this.cstr(this.label) }, morphs: m, roles, point, fx, form }, tr);
+      route, chord: { step, count: v.getInt32(16, true), label: this.cstr(this.label) }, morphs: m, roles, point, fx, form, hits }, tr);
   }
   bytes(u8) {      /* a NUL-terminated copy in wasm memory; free it after the call */
     const p = this.x.malloc(u8.length + 1);

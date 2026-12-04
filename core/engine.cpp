@@ -511,6 +511,11 @@ int fs_engine_form(fs_engine *e, float *out4) {
     auto h = e->handle.find(e->watch);
     return h == e->handle.end() ? -1 : fs_piece_form(e->piece, h->second, out4);
 }
+int fs_engine_hits(fs_engine *e, float *out16) {
+    if (e->watch.empty() || !out16) return -1;
+    auto h = e->handle.find(e->watch);
+    return h == e->handle.end() ? -1 : fs_piece_hits(e->piece, h->second, out16);
+}
 float *fs_engine_out(fs_engine *e, int ch) { return fs_mix_out(e->mix, ch); }
 const char *fs_engine_state(fs_engine *e) { return e->state.c_str(); }
 void fs_engine_solo(fs_engine *e, const char *id) { e->solo = id ? id : ""; }

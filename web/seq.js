@@ -88,6 +88,7 @@
 
   var OP_SAY = { repeat: "as written", seq: "moved by chord steps", invert: "upside down", retro: "backwards", augment: "at half speed",
     diminish: "at double speed", fragment: "its first steps only", rotate: "turned by steps" };
+  function dens(d) { return String(+d.toFixed(2)); }   /* 1.3, not 1.30 */
   function opName(op, arg) {
     return op === "seq" || op === "rotate" ? op + " " + (arg > 0 ? "+" : arg < 0 ? "−" : "") + Math.abs(arg) : op === "fragment" ? op + " " + arg : op;
   }
@@ -96,7 +97,8 @@
   var DEV_OPS = M.OPS.filter(function (o) { return o.id !== "cadence"; });   /* the cadence is a phrase rule, not a motion */
 
   /* The form strip. o: { kind: "melody"|"rhythm"|"grains", get, set(fn(form), quiet), live() -> [order index, bar in section,
-     pass, step] | null, sound() -> bool, tempo() -> bpm, state: {} kept by the panel across its re-renders, offText }.
+     pass, step] | null, sound() -> bool, tempo() -> bpm, state: {} kept by the panel across its re-renders, offText,
+     pulses() -> [[hit name, pulses]] (rhythm: what a section's density makes of them) }.
      Returns { el, tick (the playhead; call it every frame), reopen (the section open before a re-render) }. */
   function formStrip(container, o) {
     var st = o.state || {}, form = o.get(), c = M.formOf(form), on = c.on;
@@ -114,13 +116,14 @@
       var setOrder = function (t) { o.set(function (f) { f.order = M.fmtOrder(t.length ? t : ["A"]); }); };
       toks.forEach(function (t, i) {
         var s = LET.indexOf(t[0]), sec = c.sec[s], name = t[0] + (t.length > 1 ? "′" : ""), before = s === 3 && sec.pat === M.PAT_PREV;
-        var b = btn("seq-chip" + (s === 3 ? " f" : s === 4 ? " x" : ""));
+        var b = btn("seq-chip" + (s === 3 ? " f" : s === 4 ? " x" : "") + (o.kind === "rhythm" ? " dn" : ""));
         b.dataset.i = i; b.dataset.fk = "chip:" + i; b.style.setProperty("--bars", sec.bars);
         b.setAttribute("aria-label", name + ", " + sec.bars + (sec.bars === 1 ? " bar" : " bars") + (before ? ", plays the section before it" : ""));
-        b.title = (before ? "Fill: plays the section before it" : name + ": " + sec.bars + " bars") + " · Enter opens · Delete removes";
+        b.title = (before ? "Fill: plays the section before it" : name + ": " + sec.bars + " bars") + (o.kind === "rhythm" ? " · density ×" + dens(sec.density) : "") + " · Enter opens · Delete removes";
         var l = el("span", "l"); l.appendChild(el("b", "", name)); l.appendChild(el("em", "", before ? "↺ before" : String(sec.bars)));
         var ticks = el("span", "bars"); for (var k = 0; k < sec.bars; k++) { ticks.appendChild(el("i")); }
         b.appendChild(l); b.appendChild(ticks);
+        if (o.kind === "rhythm") { var dn = el("span", "dens"); dn.style.setProperty("--d", sec.density); b.appendChild(dn); }   /* its density: full = x2, the notch x1 */
         b.addEventListener("click", function () {
           if (pop && pop.anchor === b) { closePop(false); return; }
           st.open = i; secPop(b, i);
@@ -199,9 +202,25 @@
           }
         }
         var say = el("p", "seq-say");
-        say.textContent = s < 3 ? "Every " + L + " plays these. A " + L + "′ is " + L + " moved by this: auto picks sequence, invert, retrograde or rotate from the seed."
-          : s === 3 ? "A fill: it plays the section before it, unless a pattern is set here." : "A break: it rests, unless a pattern is set here.";
-        p.appendChild(say);
+        if (o.kind === "rhythm") {   /* the section's density, said in pulses per hit */
+          var dk = el("span", "seq-kv"), di = el("input"), dvv = el("i", "", "×" + sec.density.toFixed(2));
+          di.type = "range"; di.min = 0; di.max = 2; di.step = 0.05; di.value = sec.density; di.dataset.k = "secDensity"; di.dataset.fk = "sec-dens";
+          di.dataset.def = M.SECTIONS[s].density; di.setAttribute("aria-label", "density");
+          var sayD = function (d) {
+            var ps = o.pulses ? o.pulses() : [];
+            say.textContent = "Every " + name + " plays each hit's pulses × " + dens(d) + (ps.length ? ", rounded: " + ps.map(function (x) {
+              return x[0] + " " + x[1] + " → " + Math.max(0, Math.round(x[1] * d)); }).join(", ") : "") + ".";
+          };
+          di.addEventListener("input", function () {
+            var d = +di.value; dvv.textContent = "×" + d.toFixed(2); sayD(d); anchor.querySelector(".dens").style.setProperty("--d", d);
+            o.set(function (f) { sect(f, L).density = d; }, true);
+          });
+          dk.appendChild(di); dk.appendChild(dvv); row("density", dk); p.appendChild(say); sayD(sec.density);
+        } else {
+          say.textContent = s < 3 ? "Every " + L + " plays these. A " + L + "′ is " + L + " moved by this: auto picks sequence, invert, retrograde or rotate from the seed."
+            : s === 3 ? "A fill: it plays the section before it, unless a pattern is set here." : "A break: it rests, unless a pattern is set here.";
+          p.appendChild(say);
+        }
         var rm = btn("seq-rest", "Remove from the form"); rm.disabled = toks.length < 2; rm.dataset.fk = "sec-rm";
         rm.addEventListener("click", function () { st.open = -1; setOrder(toks.filter(function (x, j) { return j !== i; })); });
         p.appendChild(rm);

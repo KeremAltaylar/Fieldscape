@@ -210,6 +210,9 @@ int fs_piece_roles(fs_device *d, float *out, int max_notes);
 int fs_piece_point(fs_device *d, int handle, float *out, int max);
 /* seq 1: a grid point's place in its form: out4 = order index, bar in section, pass, step playing (-1: none now - between steps, in the breath, a rest section). 1 a grid point, 0 not, -1 no such handle. */
 int fs_piece_form(fs_device *d, int handle, float *out4);
+/* seq 2: a grid hits point's four hits: out16[s*4] = hit s's own step (n mod its cycle; -1 none), out16[s*4+1..3] = this loop's
+   mutation mask (bits 0-21, 22-43, 44-63, each a float). 1 a grid hits point, 0 not, -1 no such handle. */
+int fs_piece_hits(fs_device *d, int handle, float *out16);
 /* A route's progression for the lab's audition bench: each chord's notes (MIDI) and their frequencies
    in the given tuning (0 equal, 1 just), plus the scale of one section's mode. JSON into out; returns
    the length needed, and writes nothing if size is too small. */
@@ -308,6 +311,8 @@ void fs_engine_watch(fs_engine *e, const char *id);
 int fs_engine_point(fs_engine *e, float *out, int max);
 /* seq 1: the watched point's form position (as fs_piece_form); -1 none watched or not playing */
 int fs_engine_form(fs_engine *e, float *out4);
+/* seq 2: the watched point's hits (as fs_piece_hits); -1 none watched or not playing */
+int fs_engine_hits(fs_engine *e, float *out16);
 
 /* Whole-recording resampling at load (core/resample.cpp): windowed sinc, 16-bit in and out. */
 long long fs_resample_length(long long frames, double from_rate, double to_rate);

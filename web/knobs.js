@@ -63,6 +63,7 @@
       if (readout) { k.setAttribute("aria-valuetext", readout.textContent); }
     }
     function set(v, done) {
+      if (input.disabled) { return; }   /* seq 2: a disabled control never writes */
       var s = step(), q = Math.round((Math.max(min(), Math.min(max(), v)) - min()) / s) * s + min();
       q = +q.toFixed(6);
       if (+input.value !== q) { input.value = q; input.dispatchEvent(new Event("input", { bubbles: true })); }

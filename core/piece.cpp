@@ -2867,6 +2867,7 @@ struct Piece : Device {
         const long long k = ticks - 1, bar = k / 16;
         const form::Pos p = form::at(F, bar);
         const long long rel = k - 16 * p.start_bar;
+        R.fpos[0] = (float)p.idx; R.fpos[1] = (float)p.bar_in; R.fpos[2] = (float)p.pass; R.fpos[3] = rel < 0 ? -1.0f : (float)(rel / stride);   /* seq 2: for fs_piece_form / fs_piece_hits */
         if (rel % stride) return;
         const long long n = rel / stride;
         const int steps = std::max(1, std::min(64, r.steps)), kb = (int)(k % 16);
@@ -2901,7 +2902,7 @@ struct Piece : Device {
                 const long long l0 = loop - loop % (F.on ? 64 : 16), key = 16 * p.start_bar + loop * len * stride;
                 if (R.mk[s] != key) { R.mk[s] = key; R.mut[s] = mut_replay(F.seed, p.start_bar + l0 * len * stride / 16, s, len, cap, l0, loop); }
                 on = on != (((R.mut[s] >> at) & 1) != 0);
-            }
+            } else { R.mut[s] = 0; R.mk[s] = -1; }   /* seq 2: no mutation now - fs_piece_hits reads none (the replay is pure: nothing heard changes) */
             if (!on) continue;
             form::Stream hd{ F.seed, bar, form::L_HUMAN, kb * 16 + s * 4 };
             double rate = std::pow(2, c.pitch / 12) * (1 + (hd() - 0.5) * 0.012);
@@ -3633,8 +3634,19 @@ int fs_piece_point(fs_device *d, int h, float *out, int max) {
 }
 int fs_piece_form(fs_device *d, int h, float *out4) {
     Piece *p = P(d); if (!p || !out4 || h < 0 || h >= FS_MAX_VOICES || !p->rh[h].used) return -1;
-    const Rhythm &R = p->rh[h]; const bool grid = R.melody && R.cfg.grid;
+    const Rhythm &R = p->rh[h]; const bool grid = R.cfg.grid && (R.melody || !R.grains);   /* seq 2: a grid hits point too */
     for (int i = 0; i < 4; i++) out4[i] = grid ? R.fpos[i] : 0;
+    return grid;
+}
+int fs_piece_hits(fs_device *d, int h, float *out16) {
+    Piece *p = P(d); if (!p || !out16 || h < 0 || h >= FS_MAX_VOICES || !p->rh[h].used) return -1;
+    const Rhythm &R = p->rh[h]; const bool grid = R.cfg.grid && !R.grains;
+    const int steps = std::max(1, std::min(64, R.cfg.steps)); const long long n = (long long)R.fpos[3];
+    for (int s = 0; s < 4; s++) {
+        const int len = R.cfg.v[s].len ? R.cfg.v[s].len : steps; const uint64_t m = grid ? R.mut[s] : 0;
+        out16[s * 4] = grid && n >= 0 && R.hit[s].src.data ? (float)(n % len) : -1;
+        out16[s * 4 + 1] = (float)(m & 0x3FFFFF); out16[s * 4 + 2] = (float)((m >> 22) & 0x3FFFFF); out16[s * 4 + 3] = (float)(m >> 44);
+    }
     return grid;
 }
 int fs_piece_roles(fs_device *d, float *out, int max_notes) {
